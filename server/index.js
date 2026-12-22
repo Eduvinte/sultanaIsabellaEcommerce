@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { db } from './db.js';
-import { authenticated, login, logout } from './auth.js';
+import { authenticated, initialAccess, login, logout } from './auth.js';
 import { FlowError } from './flow.js';
 import { adminLink, callback, placeOrder, receipt, reconcile, refreshPayment } from './payments.js';
 import {
@@ -61,6 +61,10 @@ app.post('/api/flow/receipt', (req, res) => res.json(receipt(req.body?.receipt))
 app.get('/api/session', (req, res) => res.json({ authenticated: authenticated(req) }));
 app.post('/api/login', login);
 app.post('/api/logout', logout);
+if (process.env.ADMIN_SETUP_PUBLIC_KEY) {
+  app.get('/api/initial-access', initialAccess);
+  app.post('/api/initial-access', initialAccess);
+}
 
 app.use('/api/admin', (req, _res, next) => {
   if (!authenticated(req)) reject('Inicia sesión para acceder al panel.', 401);
