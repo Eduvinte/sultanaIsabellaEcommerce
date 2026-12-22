@@ -2,7 +2,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-export const dataDir = resolve(process.env.DATA_DIR || 'data');
+const mount = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+export const dataDir = resolve(process.env.DATA_DIR || mount || 'data');
+if (process.env.RAILWAY_SERVICE_ID && (!mount || resolve(mount) !== dataDir)) {
+  throw new Error('Monta un volumen de Railway en DATA_DIR antes de iniciar la tienda.');
+}
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 export const db = new DatabaseSync(resolve(dataDir, 'sultana.sqlite'));
 db.exec(`
@@ -32,6 +36,14 @@ db.exec(`
     coupon_id INTEGER REFERENCES coupons(id) ON DELETE SET NULL, coupon_code TEXT,
     status TEXT NOT NULL DEFAULT 'Pendiente', created TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS flow_payments (
+    order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+    environment TEXT NOT NULL, receipt TEXT NOT NULL UNIQUE,
+    flow_order TEXT, token TEXT UNIQUE, checkout_url TEXT,
+    state TEXT NOT NULL DEFAULT 'Pendiente', checked_at INTEGER NOT NULL,
+    UNIQUE(environment, flow_order)
+  );
+  CREATE INDEX IF NOT EXISTS flow_pending ON flow_payments(state, environment, checked_at);
   CREATE TABLE IF NOT EXISTS images (
     id TEXT PRIMARY KEY, data BLOB NOT NULL
   );

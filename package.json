@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env server/index.js --dev",
     "build": "vite build",
+    "test": "node --test",
+    "flow:check": "node --use-system-ca --env-file-if-exists=.env server/check-flow.js",
     "start": "node --env-file-if-exists=.env server/index.js"
   },
   "dependencies": {

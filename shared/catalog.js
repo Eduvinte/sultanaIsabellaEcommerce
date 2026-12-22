@@ -1,5 +1,6 @@
 export const categories = ['Aretes', 'Collares', 'Anillos', 'Pulseras'];
 
 export function money(cents, currency = 'MXN') {
-  return new Intl.NumberFormat('es-MX', { style: 'currency', currency }).format(cents / 100);
+  const locale = currency === 'CLP' ? 'es-CL' : 'es-MX';
+  return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(cents / 100);
 }

@@ -5,15 +5,18 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { db } from './db.js';
 import { authenticated, login, logout } from './auth.js';
+import { FlowError } from './flow.js';
+import { adminLink, callback, placeOrder, receipt, reconcile, refreshPayment } from './payments.js';
 import {
-  adminData, catalog, deleteProduct, integer, order, quote, reject,
+  adminData, catalog, deleteProduct, integer, quote, reject,
   removePromotion, saveCoupon, saveOffer, saveProduct, setOrderStatus, updateStock
 } from './commerce.js';
 
 const dev = process.argv.includes('--dev');
-const app = express();
+export const app = express();
 const server = createServer(app);
 app.disable('x-powered-by');
+if (process.env.RAILWAY_SERVICE_ID) app.set('trust proxy', 1);
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -22,6 +25,19 @@ app.use((_req, res, next) => {
 });
 app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+// Solo estas dos rutas reciben POST externos de Flow. Ninguna usa la sesión de la tienda.
+const flowForm = express.urlencoded({ extended: false, limit: '4kb', parameterLimit: 8 });
+app.post('/api/flow/confirm', flowForm, async (req, res) => {
+  await callback(req.body?.token, false);
+  res.sendStatus(200);
+});
+app.post('/api/flow/return', flowForm, async (req, res) => {
+  const key = await callback(req.body?.token, true);
+  res.redirect(303, '/#pago=' + key);
+});
+app.use('/api', (req, res, next) => {
   if (!['GET', 'HEAD'].includes(req.method)) {
     const origin = req.headers.origin;
     const host = req.get('host');
@@ -34,9 +50,14 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api', express.json({ limit: '64kb' }));
 
+app.get('/api/health', (_req, res) => {
+  db.prepare('SELECT 1 FROM settings LIMIT 1').get();
+  res.json({ ok: true });
+});
 app.get('/api/catalog', (_req, res) => res.json(catalog()));
 app.post('/api/quote', (req, res) => res.json(quote(req.body || {})));
-app.post('/api/orders', (req, res) => res.status(201).json(order(req.body || {})));
+app.post('/api/orders', async (req, res) => res.status(201).json(await placeOrder(req.body || {})));
+app.post('/api/flow/receipt', (req, res) => res.json(receipt(req.body?.receipt)));
 app.get('/api/session', (req, res) => res.json({ authenticated: authenticated(req) }));
 app.post('/api/login', login);
 app.post('/api/logout', logout);
@@ -65,6 +86,8 @@ app.patch('/api/admin/orders/:id', (req, res) => {
   setOrderStatus(idOf(req), req.body?.status);
   res.sendStatus(204);
 });
+app.post('/api/admin/orders/:id/flow', async (req, res) => res.json(await adminLink(idOf(req))));
+app.post('/api/admin/orders/:id/flow/refresh', async (req, res) => res.json(await refreshPayment(idOf(req))));
 app.post('/api/admin/images', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length) reject('Selecciona una imagen JPG, PNG o WebP.');
   let image;
@@ -98,6 +121,7 @@ if (dev) {
 }
 
 app.use((error, _req, res, _next) => {
+  if (error instanceof FlowError) return res.status(502).json({ error: error.message });
   if (error.status === 413) return res.status(413).json({ error: 'El archivo supera el tamaño permitido.' });
   if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Solicitud inválida.' });
   if (error.status >= 400 && error.status < 500) return res.status(error.status).json({ error: error.message });
@@ -107,4 +131,10 @@ app.use((error, _req, res, _next) => {
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 5173);
-server.listen(port, host, () => console.log(`Sultana Isabella · http://${host}:${port}`));
+if (import.meta.main) {
+  server.listen(port, host, () => console.log(`Sultana Isabella · http://${host}:${port}`));
+  const repeat = () => setTimeout(() => {
+    reconcile().catch(() => console.warn('No se pudo revisar la cola de pagos.')).finally(repeat);
+  }, 60_000).unref();
+  repeat();
+}

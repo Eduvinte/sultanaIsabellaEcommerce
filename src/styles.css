@@ -167,6 +167,7 @@ svg { flex-shrink: 0; stroke-width: 1.65; vertical-align: middle; }
 .applied button { text-decoration: underline; }
 .cart-total { display: grid; gap: 11px; margin-top: auto; padding-top: 23px; font-size: 15px; }
 .cart-total > div { display: flex; justify-content: space-between; gap: 10px; }
+.preview-note { color: var(--muted); font-size: 14px; line-height: 1.5; }
 .total-line { border-top: 1px solid var(--line); padding-top: 10px; font-size: 18px; }
 .return-link { justify-self: center; }
 .checkout { display: grid; gap: 12px; }
@@ -256,6 +257,7 @@ td strong { font-weight: 650; }
 .upload-icon { display: grid; place-items: center; background: var(--mint); }
 .upload-area small { display: block; margin-top: 3px; color: var(--muted); }
 .order-meta { display: grid; gap: 4px; overflow-wrap: anywhere; margin-bottom: 13px; }
+.flow-controls { display: grid; gap: 12px; margin-top: 16px; font-size: 14px; line-height: 1.5; }
 .order-lines li { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-block: 8px; }
 .order-lines ~ p { margin-top: 7px; }
 

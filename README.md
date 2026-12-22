@@ -25,11 +25,43 @@ La selección y los materiales se inspiraron en el [perfil de Sultana Isabella](
 - **Inventario** aplica aumentos o reducciones al stock actual. Las piezas agotadas permanecen visibles si siguen publicadas.
 - **Ofertas** fija un precio especial por producto, con fechas opcionales.
 - **Códigos promocionales** admite importes fijos o porcentajes, compra mínima, fechas y límite de usos.
-- **Pedidos** registra los datos de contacto y las piezas. Un pedido pendiente reserva inventario y consume un uso del código. Cancelarlo devuelve las unidades y libera el uso. La confirmación con el cliente, el cobro y el envío se coordinan fuera de la aplicación.
+- **Pedidos** registra los datos de contacto y las piezas. Un pedido pendiente reserva inventario y consume un uso del código. Cancelarlo devuelve las unidades y libera el uso. Puedes coordinar el pago manualmente o activar Flow. La tienda coordina el envío con el cliente.
+
+## Pagos con Flow en Chile
+
+El cobro en línea está desactivado por defecto. Para trabajar en local, ejecuta `npm test`. Las pruebas usan una base temporal y simulan la API de Flow. No usan las claves de `.env` ni realizan operaciones en sandbox o producción.
+
+Configura las siguientes variables en el archivo local `.env` o en el gestor de secretos del servidor. No uses el prefijo `VITE_` para las claves. Los [ambientes de Flow](https://developers.flow.cl/docs/intro) requieren cuentas y credenciales independientes.
+
+```dotenv
+CURRENCY=CLP
+FLOW_ENV=sandbox
+FLOW_API_KEY=
+FLOW_SECRET_KEY=
+FLOW_ENABLED=0
+PUBLIC_ORIGIN=
+```
+
+1. Configura las dos claves del mismo ambiente. `npm run flow:check` hace una consulta de solo lectura a ese ambiente y muestra el resultado sin datos de transacciones. Funciona sin dominio y con el cobro desactivado. Si Flow rechaza las claves, revisa el par y el ambiente.
+2. Revisa los precios de demostración, las ofertas y los cupones. Cambiar de moneda mantiene el importe numérico. La tienda conserva los montos internamente en centésimas y los envía a Flow en pesos chilenos enteros.
+3. Publica el servidor con almacenamiento persistente y asigna a `PUBLIC_ORIGIN` su origen HTTPS estable, sin ruta ni autenticación adicional. Deben ser accesibles desde Internet los POST a `/api/flow/confirm` y `/api/flow/return`. Usa `SECURE_COOKIES=1` en HTTPS. Este servidor requiere un proceso Node activo y un volumen persistente para SQLite, incluido el catálogo de imágenes.
+4. Una vez comprobada la configuración, activa `FLOW_ENABLED=1` y reinicia el servidor. Prueba primero en sandbox. Para operar con dinero real se requieren `FLOW_ENV=production` y sus propias claves. Mantén separadas las bases de pruebas y producción.
+
+El cliente puede pagar con Flow o coordinar con la tienda. Desde **Pedidos → Ver pedido** también se puede generar y copiar un enlace de pago para un pedido manual pendiente en CLP. El enlace dura 30 minutos desde la creación. Compártelo solo con el comprador. Un total de cero se procesa manualmente.
+
+El servidor consulta el [estado de la orden](https://developers.flow.cl/docs/tutorial-basics/status) al recibir la confirmación o el retorno del comprador. Solo confirma tras comprobar los identificadores, la moneda y el importe. Los rechazos y anulaciones liberan la reserva una sola vez. Si hay un corte de red, el servidor vuelve a consultar periódicamente. También puedes elegir **Verificar pago en Flow**. Si Flow nunca encuentra la orden, revisa su referencia con soporte antes de liberar la reserva. Los reembolsos no están automatizados.
+
+## Vista previa en Railway
+
+Vincula la rama de despliegue al servicio y monta un volumen en `/app/data`. Usa Node 24, `HOST=0.0.0.0`, `DATA_DIR=/app/data`, `NODE_ENV=production`, `CURRENCY=CLP`, `SECURE_COOKIES=1` y el origen HTTPS público. El servicio verifica la ruta del volumen antes de iniciar. `railway.json` configura la compilación, el arranque y la comprobación de salud en `/api/health`.
+
+Con `STORE_PREVIEW=1` el catálogo, la bolsa y los descuentos funcionan, el servidor rechaza los pedidos y Flow queda deshabilitado. El panel permite gestionar los productos. Tras revisar los precios, cambia a `STORE_PREVIEW=0` para admitir pedidos manuales. Mantén `FLOW_ENABLED=0` hasta validar los pagos por separado.
+
+Configura `ADMIN_EMAIL` y una sola de estas variables privadas, `ADMIN_PASSWORD_HASH` (sal aleatoria de 16 bytes y resultado de scrypt de Node de 64 bytes, ambos hexadecimales separados por dos puntos) o `ADMIN_PASSWORD`. Las claves y los datos del volumen quedan fuera del repositorio.
 
 ## Configuración
 
-El servidor lee un archivo `.env` si existe. Los valores opcionales son:
+El servidor lee un archivo `.env` si existe.
 
 | Variable | Uso |
 | --- | --- |

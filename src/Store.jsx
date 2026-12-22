@@ -5,6 +5,11 @@ import { api, Brand, Dialog, ErrorText, Field, Star } from './ui.jsx';
 
 const instagram = 'https://www.instagram.com/sultana_isabella/';
 const cartKey = 'sultana-bolsa';
+const paymentKey = 'sultana-pago';
+
+function returnReceipt() {
+  return /^#pago=([a-f0-9]{48})$/.exec(location.hash)?.[1] || null;
+}
 
 function readCart() {
   try {
@@ -22,19 +27,64 @@ function Price({ product, currency }) {
   </span>;
 }
 
-function Cart({ lines, change, currency, onClose, onOrder, backToCatalog }) {
+function PaymentResult({ receipt, close, paid }) {
+  const [payment, setPayment] = useState(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    let timer;
+    async function check() {
+      setError('');
+      try {
+        const data = await api('/flow/receipt', { method: 'POST', body: { receipt } });
+        if (!active) return;
+        setPayment(data);
+        if (data.state === 'Pendiente') timer = setTimeout(check, 10000);
+        else if (data.state === 'Pagado') paid(receipt);
+      } catch (error) {
+        if (active) setError(error.message);
+      }
+    }
+    check();
+    return () => { active = false; clearTimeout(timer); };
+  }, [receipt, attempt, paid]);
+
+  const success = payment?.state === 'Pagado';
+  const pending = payment?.state === 'Pendiente';
+  return <Dialog title="Pago con Flow" onClose={close}>
+    <div className="cart-empty" aria-live="polite">
+      {payment ? <>
+        {success && <span className="success-icon"><Check /></span>}
+        <h3>{success ? 'Pago confirmado' : pending ? 'Pago en verificación' : 'Pago no completado'}</h3>
+        <p><strong>{payment.reference}</strong> · {money(payment.total, payment.currency)} CLP</p>
+        <p>{success ? 'Gracias por tu compra. Te contactaremos para coordinar la entrega.'
+          : pending ? 'Estamos esperando la confirmación de Flow. Guarda tu referencia y evita repetir el pago.'
+          : 'El pedido se canceló. Puedes volver a intentarlo desde tu bolsa.'}</p>
+      </> : !error && <p>Consultando el estado de tu pago…</p>}
+      <ErrorText>{error}</ErrorText>
+      {error && <button className="text-link" onClick={() => setAttempt(n => n + 1)}>Verificar otra vez</button>}
+      <button className="button" onClick={close}>Volver a la tienda</button>
+    </div>
+  </Dialog>;
+}
+
+function Cart({ lines, change, currency, flowEnabled, preview, onPayment, onClose, onOrder, backToCatalog }) {
   const [code, setCode] = useState('');
   const [applied, setApplied] = useState('');
   const [quote, setQuote] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [checkout, setCheckout] = useState(false);
+  const [method, setMethod] = useState(flowEnabled ? 'flow' : 'manual');
   const [result, setResult] = useState(null);
   const token = useRef(crypto.randomUUID());
   const items = lines.map(({ product, quantity }) => ({ id: product.id, quantity }));
   const subtotal = lines.reduce((sum, { product, quantity }) => sum + (product.salePrice ?? product.price) * quantity, 0);
   const pricedCart = JSON.stringify({ items, subtotal });
   const discount = quote?.signature === pricedCart ? quote.discount : 0;
+  const canPay = flowEnabled && subtotal > discount;
+  const useFlow = canPay && method === 'flow';
   const unavailable = lines.some(({ product, quantity }) => quantity > product.stock);
 
   useEffect(() => {
@@ -69,8 +119,18 @@ function Cart({ lines, change, currency, onClose, onOrder, backToCatalog }) {
       const values = Object.fromEntries(new FormData(event.currentTarget));
       const confirmation = await api('/orders', {
         method: 'POST',
-        body: { ...values, items, code: applied, token: token.current, expectedTotal: subtotal - discount }
+        body: { ...values, items, code: applied, token: token.current, expectedTotal: subtotal - discount,
+          paymentMethod: useFlow ? 'flow' : 'manual' }
       });
+      if (confirmation.receipt) {
+        try {
+          const cart = Object.fromEntries(items.map(({ id, quantity }) => [id, quantity]));
+          sessionStorage.setItem(paymentKey, JSON.stringify({ receipt: confirmation.receipt, cart }));
+        } catch {}
+        if (confirmation.checkoutUrl) window.location.assign(confirmation.checkoutUrl);
+        else onPayment(confirmation.receipt);
+        return;
+      }
       setResult(confirmation);
       onOrder();
     } catch (error) {
@@ -86,7 +146,7 @@ function Cart({ lines, change, currency, onClose, onOrder, backToCatalog }) {
   }
 
   const title = result ? 'Pedido recibido' : checkout ? 'Datos del pedido' : 'Tu bolsa';
-  return <Dialog title={title} drawer onClose={onClose}>
+  return <Dialog title={title} drawer onClose={() => { if (!busy) onClose(); }}>
     {result ? <div className="cart-empty">
       <span className="success-icon"><Check /></span>
       <h3>Gracias por tu pedido</h3><p>Tu referencia es <strong>{result.reference}</strong>.</p>
@@ -97,7 +157,12 @@ function Cart({ lines, change, currency, onClose, onOrder, backToCatalog }) {
       <button className="button" onClick={backToCatalog}>Explorar colección <ArrowRight size={17} /></button>
     </div> : <>
       {checkout ? <form className="checkout" id="checkout-form" onSubmit={submit}>
-        <p>Deja tus datos para que la tienda pueda contactarte y confirmar el pedido.</p>
+        <p>{useFlow ? 'Te llevaremos a Flow para pagar. Te contactaremos para coordinar la entrega.'
+          : 'Deja tus datos para que la tienda pueda contactarte y confirmar el pedido.'}</p>
+        {canPay && <Field label="Forma de pago"><select value={method} onChange={event => setMethod(event.target.value)} disabled={busy}>
+          <option value="flow">Pagar en línea con Flow</option>
+          <option value="manual">Coordinar con la tienda</option>
+        </select></Field>}
         <Field label="Nombre completo"><input name="name" autoComplete="name" required maxLength="120" /></Field>
         <Field label="Correo electrónico"><input name="email" type="email" autoComplete="email" required maxLength="150" /></Field>
         <Field label="Teléfono (opcional)"><input name="phone" type="tel" autoComplete="tel" maxLength="40" /></Field>
@@ -128,8 +193,11 @@ function Cart({ lines, change, currency, onClose, onOrder, backToCatalog }) {
         <div><span>Subtotal</span><span>{money(subtotal, currency)}</span></div>
         {discount > 0 && <div><span>Descuento</span><span>−{money(discount, currency)}</span></div>}
         <div className="total-line"><strong>Total ({currency})</strong><strong>{money(subtotal - discount, currency)}</strong></div>
-        {checkout ? <>
-          <button className="button" form="checkout-form" disabled={busy || unavailable}>{busy ? 'Registrando…' : 'Confirmar pedido'} <ArrowRight size={17} /></button>
+        {preview ? <>
+          <p className="preview-note">Estos precios son de muestra. Pronto podrás hacer tu pedido.</p>
+          <button className="button" onClick={backToCatalog}>Seguir explorando <ArrowRight size={17} /></button>
+        </> : checkout ? <>
+          <button className="button" form="checkout-form" disabled={busy || unavailable}>{busy ? 'Registrando…' : useFlow ? 'Pagar con Flow' : 'Confirmar pedido'} <ArrowRight size={17} /></button>
           <button className="text-link return-link" onClick={() => { setCheckout(false); setError(''); }} disabled={busy}>Volver a la bolsa</button>
         </> : <button className="button" disabled={busy || unavailable} onClick={() => { setError(''); setCheckout(true); }}>Continuar al pedido <ArrowRight size={17} /></button>}
       </div>
@@ -148,6 +216,15 @@ export default function Store() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [cart, setCart] = useState(readCart);
   const [panel, setPanel] = useState(null);
+  const [receipt, setReceipt] = useState(returnReceipt);
+  const clearPaidCart = React.useCallback(key => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(paymentKey));
+      if (saved?.receipt !== key) return;
+      if (JSON.stringify(saved.cart) === JSON.stringify(readCart())) setCart({});
+      sessionStorage.removeItem(paymentKey);
+    } catch {}
+  }, []);
   const collection = useRef(null);
   const search = useRef(null);
 
@@ -190,7 +267,7 @@ export default function Store() {
   }
 
   return <>
-    <div className="announcement"><Star /> Joyas para celebrarte <Star /></div>
+    <div className="announcement"><Star /> {catalog.preview ? 'Colección de muestra' : 'Joyas para celebrarte'} <Star /></div>
     <header className="store-header shell">
       <button className="icon-button mobile-menu" aria-label="Menú" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Menu /></button>
       <a className="brand-link" href="/" aria-label="Sultana Isabella, inicio"><Brand /></a>
@@ -260,7 +337,14 @@ export default function Store() {
         </div>
       </div>
     </Dialog>}
-    {panel === 'cart' && <Cart lines={lines} change={change} currency={catalog.currency} onClose={() => setPanel(null)}
+    {receipt && <PaymentResult receipt={receipt} paid={clearPaidCart} close={() => {
+      history.replaceState(null, '', location.pathname + location.search);
+      setReceipt(null);
+      refresh();
+    }} />}
+    {panel === 'cart' && <Cart lines={lines} change={change} currency={catalog.currency} flowEnabled={catalog.flowEnabled} preview={catalog.preview}
+      onPayment={key => { setPanel(null); setReceipt(key); }}
+      onClose={() => setPanel(null)}
       backToCatalog={() => { setPanel(null); goToCollection(); }}
       onOrder={async (clear = true) => { if (clear) setCart({}); await refresh(); }} />}
   </>;

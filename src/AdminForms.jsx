@@ -12,8 +12,9 @@ const toIso = value => value ? new Date(value).toISOString() : null;
 const toCents = value => Math.round(Number(value) * 100);
 const fromCents = value => value == null ? '' : value / 100;
 
-function Amount({ name, value, min = '0.01', required = true }) {
-  return <input name={name} type="number" min={min} max="1000000" step="0.01" defaultValue={fromCents(value)} required={required} />;
+function Amount({ name, value, min, currency }) {
+  const step = currency === 'CLP' ? 1 : 0.01;
+  return <input name={name} type="number" min={min ?? step} max="1000000" step={step} defaultValue={fromCents(value)} required />;
 }
 
 function Dates({ row }) {
@@ -32,7 +33,7 @@ function ProductFields({ row, preview, selectFile, currency }) {
       <option value="" disabled>Selecciona una categoría</option>
       {categories.map(category => <option key={category}>{category}</option>)}
     </select></Field>
-    <Field label={`Precio (${currency})`}><Amount name="price" value={row.price} /></Field>
+    <Field label={`Precio (${currency})`}><Amount currency={currency} name="price" value={row.price} /></Field>
     {!row.id && <Field label="Inventario inicial"><input name="stock" type="number" min="0" max="999999" step="1" required defaultValue="0" /></Field>}
     <Field label="Descripción" wide><textarea name="description" rows="3" required maxLength="1500" defaultValue={row.description} /></Field>
     <label className="upload-area field-wide">
@@ -51,7 +52,7 @@ function OfferFields({ row, products, currency }) {
         {product.name} · {money(product.price, currency)}
       </option>)}
     </select></Field>
-    <Field label={`Precio de oferta (${currency})`} wide><Amount name="price" value={row.price} /></Field>
+    <Field label={`Precio de oferta (${currency})`} wide><Amount currency={currency} name="price" value={row.price} /></Field>
     <Dates row={row} />
   </>;
 }
@@ -63,9 +64,9 @@ function CouponFields({ row, currency }) {
     <Field label="Tipo"><select name="kind" value={kind} onChange={event => setKind(event.target.value)}><option value="percent">Porcentaje</option><option value="fixed">Importe fijo</option></select></Field>
     <Field label={kind === 'percent' ? 'Descuento (%)' : `Descuento (${currency})`}>
       {kind === 'percent' ? <input key="percent" name="value" type="number" min="1" max="100" step="1" required defaultValue={row.kind === kind ? row.value : ''} />
-        : <Amount key="fixed" name="value" value={row.kind === kind ? row.value : null} />}
+        : <Amount key="fixed" currency={currency} name="value" value={row.kind === kind ? row.value : null} />}
     </Field>
-    <Field label={`Compra mínima (${currency})`}><Amount name="minimum" value={row.minimum ?? 0} min="0" /></Field>
+    <Field label={`Compra mínima (${currency})`}><Amount currency={currency} name="minimum" value={row.minimum ?? 0} min="0" /></Field>
     <Field label="Límite de usos (opcional)" wide><input name="maxUses" type="number" min="1" max="999999" step="1" defaultValue={row.max_uses ?? ''} /></Field>
     <Dates row={row} />
   </>;
@@ -177,10 +178,27 @@ export function ConfirmDelete({ resource, row, close, complete }) {
   </Dialog>;
 }
 
-export function OrderDetail({ row, close, complete }) {
+export function OrderDetail({ row, flowEnabled, close, complete }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const statuses = row.status === 'Pendiente' ? ['Confirmado', 'Cancelado'] : row.status === 'Confirmado' ? ['Entregado', 'Cancelado'] : [];
+  const [link, setLink] = useState('');
+  const [copied, setCopied] = useState(false);
+  const payment = row.payment_state || (link && 'Pendiente');
+  const statuses = payment ? (row.status === 'Confirmado' ? ['Entregado'] : [])
+    : row.status === 'Pendiente' ? ['Confirmado', 'Cancelado'] : row.status === 'Confirmado' ? ['Entregado', 'Cancelado'] : [];
+  async function flow(refresh = false) {
+    setBusy(true);
+    setError('');
+    try {
+      const data = await api('/admin/orders/' + row.id + '/flow' + (refresh ? '/refresh' : ''), { method: 'POST' });
+      if (data.checkoutUrl) setLink(data.checkoutUrl);
+      else await complete('Flow · ' + data.state);
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(event) {
     event.preventDefault();
     const status = new FormData(event.currentTarget).get('status');
@@ -193,12 +211,30 @@ export function OrderDetail({ row, close, complete }) {
       setBusy(false);
     }
   }
-  return <Dialog title={row.reference} onClose={() => { if (!busy) close(); }}>
+  return <Dialog title={row.reference} onClose={() => { if (!busy) link ? complete('Enlace de pago generado.') : close(); }}>
     <div className="order-meta"><strong>{row.name}</strong><span>{row.email}</span>{row.phone && <span>{row.phone}</span>}{row.notes && <p>{row.notes}</p>}</div>
     <ul className="order-lines">{row.lines.map(line => <li key={line.id}><span>{line.quantity} × {line.name}</span><span>{money(line.price * line.quantity, row.currency)}</span></li>)}</ul>
     {row.coupon_code && <p>Descuento {row.coupon_code} · {money(row.discount, row.currency)}</p>}
     <p><strong>Total {money(row.subtotal - row.discount, row.currency)}</strong></p>
     <p>Estado actual · {row.status}</p>
+    {payment && <p>Flow · {payment}{row.flow_order && ' · N.º ' + row.flow_order}{row.environment === 'sandbox' && ' (prueba)'}</p>}
+    {row.status === 'Pendiente' && row.currency === 'CLP' && row.subtotal > row.discount &&
+      <div className="flow-controls">
+        {flowEnabled && !link && <>
+          {!payment && <p>Al crear el enlace, Flow pasará a confirmar el pago. El enlace vence en 30 minutos.</p>}
+          <button className="button secondary" disabled={busy} onClick={() => flow()}>
+            {payment ? 'Ver enlace de pago' : 'Crear enlace de pago con Flow'}
+          </button>
+        </>}
+        {link && <>
+          <Field label="Enlace de pago"><input readOnly value={link} onFocus={event => event.target.select()} /></Field>
+          <button className="button" disabled={busy} onClick={async () => {
+            try { await navigator.clipboard.writeText(link); setCopied(true); }
+            catch { setError('Selecciona y copia el enlace en el campo de arriba.'); }
+          }}>{copied ? 'Enlace copiado' : 'Copiar enlace'}</button>
+        </>}
+        {payment && <button className="text-link" disabled={busy} onClick={() => flow(true)}>Verificar pago en Flow</button>}
+      </div>}
     <ErrorText>{error}</ErrorText>
     {statuses.length > 0 && <form className="order-update" onSubmit={save}>
       <Field label="Cambiar estado"><select name="status" required defaultValue=""><option value="" disabled>Selecciona un estado</option>{statuses.map(status => <option key={status}>{status}</option>)}</select></Field>
