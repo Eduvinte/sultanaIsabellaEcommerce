@@ -1,0 +1,110 @@
+import express from 'express';
+import sharp from 'sharp';
+import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { db } from './db.js';
+import { authenticated, login, logout } from './auth.js';
+import {
+  adminData, catalog, deleteProduct, integer, order, quote, reject,
+  removePromotion, saveCoupon, saveOffer, saveProduct, setOrderStatus, updateStock
+} from './commerce.js';
+
+const dev = process.argv.includes('--dev');
+const app = express();
+const server = createServer(app);
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  next();
+});
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!['GET', 'HEAD'].includes(req.method)) {
+    const origin = req.headers.origin;
+    const host = req.get('host');
+    const allowedOrigins = [`http://${host}`, `https://${host}`, process.env.PUBLIC_ORIGIN];
+    if (req.get('sec-fetch-site') === 'cross-site' || (origin && !allowedOrigins.includes(origin))) {
+      reject('Origen de solicitud inválido.', 403);
+    }
+  }
+  next();
+});
+app.use('/api', express.json({ limit: '64kb' }));
+
+app.get('/api/catalog', (_req, res) => res.json(catalog()));
+app.post('/api/quote', (req, res) => res.json(quote(req.body || {})));
+app.post('/api/orders', (req, res) => res.status(201).json(order(req.body || {})));
+app.get('/api/session', (req, res) => res.json({ authenticated: authenticated(req) }));
+app.post('/api/login', login);
+app.post('/api/logout', logout);
+
+app.use('/api/admin', (req, _res, next) => {
+  if (!authenticated(req)) reject('Inicia sesión para acceder al panel.', 401);
+  next();
+});
+app.get('/api/admin', (_req, res) => res.json(adminData()));
+
+const idOf = req => integer(Number(req.params.id), 'Identificador', 1, Number.MAX_SAFE_INTEGER);
+for (const [resource, save, remove] of [
+  ['products', saveProduct, deleteProduct],
+  ['offers', saveOffer, id => removePromotion('offers', id)],
+  ['coupons', saveCoupon, id => removePromotion('coupons', id)]
+]) {
+  app.post('/api/admin/' + resource, (req, res) => res.status(201).json({ id: save(null, req.body || {}) }));
+  app.put('/api/admin/' + resource + '/:id', (req, res) => res.json({ id: save(idOf(req), req.body || {}) }));
+  app.delete('/api/admin/' + resource + '/:id', (req, res) => {
+    remove(idOf(req));
+    res.sendStatus(204);
+  });
+}
+app.patch('/api/admin/products/:id/stock', (req, res) => res.json({ stock: updateStock(idOf(req), req.body || {}) }));
+app.patch('/api/admin/orders/:id', (req, res) => {
+  setOrderStatus(idOf(req), req.body?.status);
+  res.sendStatus(204);
+});
+app.post('/api/admin/images', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) reject('Selecciona una imagen JPG, PNG o WebP.');
+  let image;
+  try {
+    const source = sharp(req.body, { limitInputPixels: 28_000_000 });
+    const metadata = await source.metadata();
+    if (!['jpeg', 'png', 'webp'].includes(metadata.format)) reject('Formato de imagen inválido.');
+    image = await source.rotate().resize(1500, 1500, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
+  } catch {
+    reject('No se pudo leer la imagen. Usa JPG, PNG o WebP de hasta 8 MB.');
+  }
+  const id = randomBytes(16).toString('hex');
+  db.prepare('INSERT INTO images (id, data) VALUES (?, ?)').run(id, image);
+  res.status(201).json({ image: `/media/${id}.webp` });
+});
+app.get('/media/:image', (req, res) => {
+  const match = /^([0-9a-f]{32})\.webp$/.exec(req.params.image);
+  const found = match && db.prepare('SELECT data FROM images WHERE id = ?').get(match[1]);
+  if (!found) return res.sendStatus(404);
+  return res.set('Cache-Control', 'public, max-age=31536000, immutable').type('webp').send(Buffer.from(found.data));
+});
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Recurso no disponible.' }));
+
+if (dev) {
+  const { createServer } = await import('vite');
+  const vite = await createServer({ server: { middlewareMode: true, hmr: { server } }, appType: 'spa' });
+  app.use(vite.middlewares);
+} else {
+  app.use(express.static(resolve('dist')));
+  app.get(['/', '/admin'], (_req, res) => res.sendFile(resolve('dist/index.html')));
+}
+
+app.use((error, _req, res, _next) => {
+  if (error.status === 413) return res.status(413).json({ error: 'El archivo supera el tamaño permitido.' });
+  if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Solicitud inválida.' });
+  if (error.status >= 400 && error.status < 500) return res.status(error.status).json({ error: error.message });
+  console.error(error);
+  return res.status(500).json({ error: 'Ocurrió un error. Inténtalo de nuevo.' });
+});
+
+const host = process.env.HOST || '127.0.0.1';
+const port = Number(process.env.PORT || 5173);
+server.listen(port, host, () => console.log(`Sultana Isabella · http://${host}:${port}`));

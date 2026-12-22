@@ -1,0 +1,267 @@
+import React, { Fragment, useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, Instagram, Menu, Minus, Plus, Search, ShoppingBag, Trash2 } from 'lucide-react';
+import { categories, money } from '../shared/catalog.js';
+import { api, Brand, Dialog, ErrorText, Field, Star } from './ui.jsx';
+
+const instagram = 'https://www.instagram.com/sultana_isabella/';
+const cartKey = 'sultana-bolsa';
+
+function readCart() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(cartKey) || '{}');
+    return Object.fromEntries(Object.entries(saved).filter(([id, count]) => /^\d+$/.test(id) && Number.isSafeInteger(count) && count > 0));
+  } catch {
+    return {};
+  }
+}
+
+function Price({ product, currency }) {
+  return <span className="price">
+    {product.salePrice != null && <s>{money(product.price, currency)}</s>}
+    <span>{money(product.salePrice ?? product.price, currency)}</span>
+  </span>;
+}
+
+function Cart({ lines, change, currency, onClose, onOrder, backToCatalog }) {
+  const [code, setCode] = useState('');
+  const [applied, setApplied] = useState('');
+  const [quote, setQuote] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [checkout, setCheckout] = useState(false);
+  const [result, setResult] = useState(null);
+  const token = useRef(crypto.randomUUID());
+  const items = lines.map(({ product, quantity }) => ({ id: product.id, quantity }));
+  const subtotal = lines.reduce((sum, { product, quantity }) => sum + (product.salePrice ?? product.price) * quantity, 0);
+  const pricedCart = JSON.stringify({ items, subtotal });
+  const discount = quote?.signature === pricedCart ? quote.discount : 0;
+  const unavailable = lines.some(({ product, quantity }) => quantity > product.stock);
+
+  useEffect(() => {
+    if (quote && quote.signature !== pricedCart) {
+      setApplied('');
+      setQuote(null);
+    }
+  }, [pricedCart, quote]);
+
+  async function apply(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const data = await api('/quote', { method: 'POST', body: { items, code } });
+      setApplied(data.code || '');
+      setQuote({ ...data, signature: pricedCart });
+    } catch (error) {
+      setApplied('');
+      setQuote(null);
+      setError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const values = Object.fromEntries(new FormData(event.currentTarget));
+      const confirmation = await api('/orders', {
+        method: 'POST',
+        body: { ...values, items, code: applied, token: token.current, expectedTotal: subtotal - discount }
+      });
+      setResult(confirmation);
+      onOrder();
+    } catch (error) {
+      setError(error.message);
+      if (error.status === 409) {
+        setApplied('');
+        setQuote(null);
+        await onOrder(false);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const title = result ? 'Pedido recibido' : checkout ? 'Datos del pedido' : 'Tu bolsa';
+  return <Dialog title={title} drawer onClose={onClose}>
+    {result ? <div className="cart-empty">
+      <span className="success-icon"><Check /></span>
+      <h3>Gracias por tu pedido</h3><p>Tu referencia es <strong>{result.reference}</strong>.</p>
+      <p>El pedido quedó pendiente de confirmación. Conserva tu referencia para consultarlo.</p>
+      <button className="button" onClick={backToCatalog}>Volver a la colección <ArrowRight size={17} /></button>
+    </div> : lines.length === 0 ? <div className="cart-empty">
+      <ShoppingBag size={40} strokeWidth={1.2} /><h3>Tu bolsa está vacía</h3>
+      <button className="button" onClick={backToCatalog}>Explorar colección <ArrowRight size={17} /></button>
+    </div> : <>
+      {checkout ? <form className="checkout" id="checkout-form" onSubmit={submit}>
+        <p>Deja tus datos para que la tienda pueda contactarte y confirmar el pedido.</p>
+        <Field label="Nombre completo"><input name="name" autoComplete="name" required maxLength="120" /></Field>
+        <Field label="Correo electrónico"><input name="email" type="email" autoComplete="email" required maxLength="150" /></Field>
+        <Field label="Teléfono (opcional)"><input name="phone" type="tel" autoComplete="tel" maxLength="40" /></Field>
+        <Field label="Notas (opcional)"><textarea name="notes" rows="2" maxLength="500" /></Field>
+      </form> : <>
+        <ul className="cart-lines">
+          {lines.map(({ product, quantity }) => <li key={product.id}>
+            <img src={product.image} alt="" />
+            <div><h3>{product.name}</h3><Price product={product} currency={currency} />
+              <div className="quantity">
+                <button type="button" aria-label={'Quitar una unidad de ' + product.name} onClick={() => change(product.id, quantity - 1)}><Minus size={14} /></button>
+                <span>{quantity}</span>
+                <button type="button" aria-label={'Sumar una unidad de ' + product.name} disabled={quantity >= product.stock} onClick={() => change(product.id, quantity + 1)}><Plus size={14} /></button>
+              </div>
+              {quantity > product.stock && <span className="stock-warning">Disponibles: {product.stock}</span>}
+            </div>
+            <button className="icon-button" aria-label={'Eliminar ' + product.name + ' de la bolsa'} onClick={() => change(product.id, 0)}><Trash2 size={16} /></button>
+          </li>)}
+        </ul>
+        <form className="coupon-form" onSubmit={apply}>
+          <Field label="Código promocional"><input value={code} onChange={event => setCode(event.target.value.toUpperCase())} placeholder="Escribe tu código" maxLength="32" /></Field>
+          <button className="button secondary" disabled={busy || !code || unavailable}>Aplicar</button>
+        </form>
+        {applied && <div className="applied"><span><Check size={15} /> {applied} aplicado</span><button onClick={() => { setApplied(''); setQuote(null); setCode(''); }}>Quitar</button></div>}
+      </>}
+      <ErrorText>{error}</ErrorText>
+      <div className="cart-total">
+        <div><span>Subtotal</span><span>{money(subtotal, currency)}</span></div>
+        {discount > 0 && <div><span>Descuento</span><span>−{money(discount, currency)}</span></div>}
+        <div className="total-line"><strong>Total ({currency})</strong><strong>{money(subtotal - discount, currency)}</strong></div>
+        {checkout ? <>
+          <button className="button" form="checkout-form" disabled={busy || unavailable}>{busy ? 'Registrando…' : 'Confirmar pedido'} <ArrowRight size={17} /></button>
+          <button className="text-link return-link" onClick={() => { setCheckout(false); setError(''); }} disabled={busy}>Volver a la bolsa</button>
+        </> : <button className="button" disabled={busy || unavailable} onClick={() => { setError(''); setCheckout(true); }}>Continuar al pedido <ArrowRight size={17} /></button>}
+      </div>
+    </>}
+  </Dialog>;
+}
+
+export default function Store() {
+  const [catalog, setCatalog] = useState({ products: [], currency: 'MXN' });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [category, setCategory] = useState('Todos');
+  const [offers, setOffers] = useState(false);
+  const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [cart, setCart] = useState(readCart);
+  const [panel, setPanel] = useState(null);
+  const collection = useRef(null);
+  const search = useRef(null);
+
+  async function refresh() {
+    setError('');
+    try { setCatalog(await api('/catalog')); }
+    catch (error) { setError(error.message); }
+    finally { setLoading(false); }
+  }
+
+  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    try { localStorage.setItem(cartKey, JSON.stringify(cart)); } catch {}
+  }, [cart]);
+  useEffect(() => { if (searchOpen) search.current?.focus(); }, [searchOpen]);
+
+  const shown = catalog.products.filter(product => {
+    const matchesCategory = category === 'Todos' || product.category === category;
+    const matchesQuery = (product.name + ' ' + product.category + ' ' + product.sku).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+    return matchesCategory && matchesQuery && (!offers || product.salePrice != null);
+  });
+  const lines = catalog.products.filter(product => cart[product.id]).map(product => ({ product, quantity: cart[product.id] }));
+  const count = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const selected = typeof panel === 'number' ? catalog.products.find(product => product.id === panel) : null;
+
+  function change(id, quantity) {
+    setCart(previous => {
+      const next = { ...previous };
+      if (quantity > 0) next[id] = quantity;
+      else delete next[id];
+      return next;
+    });
+  }
+  function goToCollection(nextCategory = 'Todos', onlyOffers = false) {
+    setCategory(nextCategory);
+    setOffers(onlyOffers);
+    setQuery('');
+    setMenuOpen(false);
+    window.requestAnimationFrame(() => collection.current?.scrollIntoView({ behavior: 'smooth' }));
+  }
+
+  return <>
+    <div className="announcement"><Star /> Joyas para celebrarte <Star /></div>
+    <header className="store-header shell">
+      <button className="icon-button mobile-menu" aria-label="Menú" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Menu /></button>
+      <a className="brand-link" href="/" aria-label="Sultana Isabella, inicio"><Brand /></a>
+      <nav className={menuOpen ? 'store-nav open' : 'store-nav'} aria-label="Tienda">
+        <a href="/" aria-current={!offers ? 'page' : undefined}>Inicio</a>
+        <button onClick={() => goToCollection()}>Colección</button>
+        <button className={offers ? 'selected' : ''} onClick={() => goToCollection('Todos', true)}>Ofertas</button>
+      </nav>
+      <div className="store-actions">
+        <button className="icon-button" aria-label="Buscar joyas" aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); if (searchOpen) setQuery(''); }}><Search /></button>
+        <button className="icon-button bag-button" aria-label={`Abrir bolsa, ${count} artículos`} onClick={() => { setPanel('cart'); refresh(); }}><ShoppingBag /><span aria-hidden="true">{count}</span></button>
+      </div>
+    </header>
+    {searchOpen && <form className="search-bar shell" onSubmit={event => {
+      event.preventDefault(); setCategory('Todos'); setOffers(false); collection.current?.scrollIntoView({ behavior: 'smooth' });
+    }}>
+      <Search size={20} /><input ref={search} type="search" aria-label="Buscar por nombre o categoría" placeholder="Buscar por nombre o categoría…" value={query} onChange={event => { setQuery(event.target.value); setCategory('Todos'); }} />
+      <button className="button">Buscar</button>
+    </form>}
+    <main>
+      <section className="hero">
+        <div className="hero-copy">
+          <h1>Joyas que <em>cuentan historias.</em></h1>
+          <p>Joyas artesanales en plata&nbsp;950, cobre, bronce y alpaca.</p>
+          <button className="button light" onClick={() => goToCollection()}>Explorar colección <ArrowRight size={20} /></button>
+        </div>
+        <img className="hero-image" src="/images/hero-jade.webp" alt="Arete de plata martillada, anillo de cobre y collar de perla" fetchPriority="high" />
+      </section>
+      <nav className="category-ribbon" aria-label="Explorar categorías">
+        {categories.map((item, i) => <Fragment key={item}>{i > 0 && <Star />}<button onClick={() => goToCollection(item)}>{item}</button></Fragment>)}
+      </nav>
+      <section className="collection shell" id="coleccion" ref={collection}>
+        <div className="collection-heading"><h2>{offers ? 'Ofertas' : 'La colección'}</h2>
+          <button className="text-link" onClick={() => goToCollection('Todos', !offers)}>{offers ? 'Ver colección' : 'Ver ofertas'} <ArrowRight size={19} /></button></div>
+        <div className="category-tabs" aria-label="Filtrar colección">
+          {['Todos', ...categories].map(item => <button key={item} aria-pressed={category === item} onClick={() => setCategory(item)}>{item}</button>)}
+        </div>
+        <ErrorText>{error}</ErrorText>
+        {error && <button className="text-link" onClick={refresh}>Reintentar</button>}
+        {loading && <p role="status" className="empty-list">Cargando la colección…</p>}
+        {!loading && !error && shown.length === 0 && <p className="empty-list">No hay joyas que coincidan con esta selección.</p>}
+        <div className="product-grid">
+          {shown.map(product => <button className="product-card" key={product.id} onClick={() => setPanel(product.id)}>
+            <span className="product-image"><img src={product.image} alt="" loading="lazy" />
+              {product.stock === 0 ? <span className="product-label">Agotado</span> : product.salePrice != null ? <span className="product-label">Oferta</span> : null}
+              <span className="product-open" aria-hidden="true"><Plus size={20} /></span>
+            </span>
+            <span className="product-name">{product.name}</span><Price product={product} currency={catalog.currency} />
+          </button>)}
+        </div>
+      </section>
+    </main>
+    <footer className="store-footer">
+      <div className="shell footer-content"><a href="/" aria-label="Sultana Isabella, inicio"><Brand /></a>
+        <a className="text-link" href={instagram} target="_blank" rel="noreferrer"><Instagram size={17} /> @sultana_isabella</a>
+        <a href="/admin">Administración</a></div>
+    </footer>
+    {selected && <Dialog title={selected.name} onClose={() => setPanel(null)}>
+      <div className="product-detail">
+        <img src={selected.image} alt={selected.name} />
+        <div><p className="detail-category">{selected.category}</p>
+          <Price product={selected} currency={catalog.currency} /><p>{selected.description}</p>
+          <button className="button" disabled={(cart[selected.id] || 0) >= selected.stock} onClick={() => {
+            change(selected.id, (cart[selected.id] || 0) + 1); setPanel('cart');
+          }}><ShoppingBag size={18} /> {selected.stock === 0 ? 'Agotado' : (cart[selected.id] || 0) >= selected.stock ? 'Límite en tu bolsa' : 'Agregar a la bolsa'}</button>
+          {(cart[selected.id] || 0) > 0 && <button className="text-link" onClick={() => setPanel('cart')}>Ver mi bolsa <ArrowRight size={16} /></button>}
+        </div>
+      </div>
+    </Dialog>}
+    {panel === 'cart' && <Cart lines={lines} change={change} currency={catalog.currency} onClose={() => setPanel(null)}
+      backToCatalog={() => { setPanel(null); goToCollection(); }}
+      onOrder={async (clear = true) => { if (clear) setCart({}); await refresh(); }} />}
+  </>;
+}

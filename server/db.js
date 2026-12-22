@@ -1,0 +1,69 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+export const dataDir = resolve(process.env.DATA_DIR || 'data');
+mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+export const db = new DatabaseSync(resolve(dataDir, 'sultana.sqlite'));
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+  PRAGMA busy_timeout = 5000;
+
+  CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL, category TEXT NOT NULL, description TEXT NOT NULL,
+    price INTEGER NOT NULL CHECK (price > 0), stock INTEGER NOT NULL CHECK (stock >= 0),
+    image TEXT NOT NULL, published INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS offers (
+    id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL UNIQUE REFERENCES products(id),
+    price INTEGER NOT NULL CHECK (price > 0), starts TEXT, ends TEXT, active INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS coupons (
+    id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL, value INTEGER NOT NULL, minimum INTEGER NOT NULL,
+    max_uses INTEGER, uses INTEGER NOT NULL DEFAULT 0, starts TEXT, ends TEXT, active INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, reference TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL, notes TEXT NOT NULL,
+    lines TEXT NOT NULL, subtotal INTEGER NOT NULL, discount INTEGER NOT NULL, currency TEXT NOT NULL,
+    coupon_id INTEGER REFERENCES coupons(id) ON DELETE SET NULL, coupon_code TEXT,
+    status TEXT NOT NULL DEFAULT 'Pendiente', created TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS images (
+    id TEXT PRIMARY KEY, data BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+`);
+
+export function transaction(work) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+if (process.env.DEMO_CATALOG !== '0') {
+  transaction(() => {
+    if (db.prepare("SELECT 1 FROM settings WHERE key = 'seeded'").get()) return;
+    const add = db.prepare(`
+      INSERT INTO products (sku, name, category, description, price, stock, image, published)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+    `);
+    add.run('SI-AR-001', 'Aretes Plata Martillada', 'Aretes', 'Aretes ovalados de plata 950 con textura martillada y gancho fino. La superficie irregular recoge la luz en cada movimiento.', 149000, 18, '/images/aretes.webp');
+    const necklace = add.run('SI-CL-001', 'Collar Perla Gota', 'Collares', 'Cadena fina de plata 950 con un dije de perla en forma de gota. Una pieza delicada para usar sola o con otros collares.', 179000, 14, '/images/collar.webp');
+    add.run('SI-AN-001', 'Anillo Cobre y Ámbar', 'Anillos', 'Anillo de cobre de perfil irregular con un cabujón color ámbar. El metal pulido resalta el contraste con la piedra.', 159000, 4, '/images/anillo.webp');
+    add.run('SI-PU-001', 'Pulsera Bronce Aura', 'Pulseras', 'Brazalete abierto de bronce cepillado con líneas grabadas que recorren su superficie.', 169000, 10, '/images/pulsera.webp');
+    db.prepare('INSERT INTO offers (product_id, price, active) VALUES (?, ?, 1)').run(necklace.lastInsertRowid, 149000);
+    db.prepare("INSERT INTO coupons (code, kind, value, minimum, active) VALUES ('ISABELLA10', 'percent', 10, 0, 1)").run();
+    db.prepare("INSERT INTO settings VALUES ('seeded', '1')").run();
+  });
+}
