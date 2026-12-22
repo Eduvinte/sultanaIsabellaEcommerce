@@ -1,5 +1,5 @@
-import { createHash, createPublicKey, publicEncrypt, randomBytes, scryptSync, timingSafeEqual, verify } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash, createPublicKey, publicEncrypt, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { db, dataDir } from './db.js';
 
@@ -7,9 +7,7 @@ const email = (process.env.ADMIN_EMAIL || 'admin@sultana.local').trim().toLowerC
 const secure = process.env.SECURE_COOKIES === '1' || process.env.NODE_ENV === 'production';
 const configuredPassword = process.env.ADMIN_PASSWORD;
 const verifier = process.env.ADMIN_PASSWORD_HASH;
-const setupKey = process.env.ADMIN_SETUP_PUBLIC_KEY && createPublicKey({
-  key: Buffer.from(process.env.ADMIN_SETUP_PUBLIC_KEY, 'base64'), format: 'der', type: 'spki'
-});
+const setupKey = process.env.ADMIN_SETUP_PUBLIC_KEY;
 const setting = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get();
 let stored = setting?.value;
 
@@ -33,7 +31,8 @@ if (verifier) {
   const password = configuredPassword || randomBytes(24).toString('base64url');
   const salt = randomBytes(16).toString('hex');
   if (!configuredPassword && setupKey) {
-    const sealed = publicEncrypt({ key: setupKey, oaepHash: 'sha256' }, Buffer.from(password));
+    const key = createPublicKey({ key: Buffer.from(setupKey, 'base64'), format: 'der', type: 'spki' });
+    const sealed = publicEncrypt({ key, oaepHash: 'sha256' }, Buffer.from(password));
     writeFileSync(resolve(dataDir, 'admin-inicial.enc'), sealed, { mode: 0o600, flag: 'wx' });
   } else if (!configuredPassword) {
     writeFileSync(resolve(dataDir, 'admin-inicial.txt'), `Correo: ${email}\nContraseña: ${password}\n`, { mode: 0o600, flag: 'wx' });
@@ -52,22 +51,6 @@ const cookieOptions = { httpOnly: true, sameSite: 'strict', secure, path: '/' };
 const attempts = new Map();
 
 const digest = token => createHash('sha256').update(token).digest('hex');
-// Solo entrega el archivo ya cifrado. No concede una sesión ni cambia la contraseña.
-const challenge = 'sultana-admin-setup-v1:' + randomBytes(32).toString('hex');
-let delivered = false;
-export function initialAccess(req, res) {
-  if (!setupKey || delivered) return res.sendStatus(404);
-  if (req.method === 'GET') return res.json({ challenge });
-  const signature = req.body?.signature;
-  if (typeof signature !== 'string' || signature.length > 1024 ||
-    !verify('sha256', Buffer.from(challenge), setupKey, Buffer.from(signature, 'base64'))) {
-    return res.sendStatus(403);
-  }
-  const encrypted = readFileSync(resolve(dataDir, 'admin-inicial.enc'));
-  delivered = true;
-  res.type('application/octet-stream').send(encrypted);
-}
-
 function readToken(req) {
   return /(?:^|;\s*)sultana_session=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 }

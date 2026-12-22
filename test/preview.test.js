@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, privateDecrypt, sign } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { generateKeyPairSync, privateDecrypt } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -40,12 +40,7 @@ test('vista previa de Railway con volumen, cupones y panel protegido', async t =
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 0);
   assert.equal((await fetch(base + '/admin')).status, 401);
   assert.equal(existsSync(join(dir, 'admin-inicial.txt')), false);
-  const { challenge } = await (await fetch(base + '/initial-access')).json();
-  assert.equal((await post('/initial-access', { signature: 'invalid' })).status, 403);
-  const signature = sign('sha256', Buffer.from(challenge), privateKey).toString('base64');
-  const encrypted = await (await post('/initial-access', { signature })).arrayBuffer();
-  assert.equal((await post('/initial-access', { signature })).status, 404);
-  const password = privateDecrypt({ key: privateKey, oaepHash: 'sha256' }, Buffer.from(encrypted)).toString();
+  const password = privateDecrypt({ key: privateKey, oaepHash: 'sha256' }, readFileSync(join(dir, 'admin-inicial.enc'))).toString();
   const login = await post('/login', { email: process.env.ADMIN_EMAIL, password });
   assert.equal(login.status, 200);
   const cookie = login.headers.get('set-cookie');
