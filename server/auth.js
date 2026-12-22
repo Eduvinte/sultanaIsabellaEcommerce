@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, createPublicKey, publicEncrypt, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { db, dataDir } from './db.js';
@@ -7,6 +7,7 @@ const email = (process.env.ADMIN_EMAIL || 'admin@sultana.local').trim().toLowerC
 const secure = process.env.SECURE_COOKIES === '1' || process.env.NODE_ENV === 'production';
 const configuredPassword = process.env.ADMIN_PASSWORD;
 const verifier = process.env.ADMIN_PASSWORD_HASH;
+const setupKey = process.env.ADMIN_SETUP_PUBLIC_KEY;
 const setting = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get();
 let stored = setting?.value;
 
@@ -26,10 +27,14 @@ if (verifier) {
   stored = verifier;
 } else if (!stored || (configuredPassword && !matchesPassword(configuredPassword, stored))) {
   if (configuredPassword && configuredPassword.length < 12) throw new Error('ADMIN_PASSWORD debe tener al menos 12 caracteres.');
-  if (!configuredPassword && secure && !stored) throw new Error('Configura ADMIN_PASSWORD antes de iniciar en producción.');
-  const password = configuredPassword || randomBytes(18).toString('base64url');
+  if (!configuredPassword && secure && !setupKey) throw new Error('Configura el acceso administrativo antes de iniciar en producción.');
+  const password = configuredPassword || randomBytes(24).toString('base64url');
   const salt = randomBytes(16).toString('hex');
-  if (!configuredPassword) {
+  if (!configuredPassword && setupKey) {
+    const key = createPublicKey({ key: Buffer.from(setupKey, 'base64'), format: 'der', type: 'spki' });
+    const sealed = publicEncrypt({ key, oaepHash: 'sha256' }, Buffer.from(password));
+    writeFileSync(resolve(dataDir, 'admin-inicial.enc'), sealed, { mode: 0o600, flag: 'wx' });
+  } else if (!configuredPassword) {
     writeFileSync(resolve(dataDir, 'admin-inicial.txt'), `Correo: ${email}\nContraseña: ${password}\n`, { mode: 0o600, flag: 'wx' });
     console.log('Credenciales locales creadas en data/admin-inicial.txt (o DATA_DIR).');
   }

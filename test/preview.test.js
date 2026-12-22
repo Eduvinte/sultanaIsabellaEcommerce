@@ -1,20 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes, scryptSync } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { generateKeyPairSync, privateDecrypt } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 
 test('vista previa de Railway con volumen, cupones y panel protegido', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'sultana-preview-'));
-  const password = randomBytes(24).toString('hex');
-  const salt = randomBytes(16).toString('hex');
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   delete process.env.ADMIN_PASSWORD;
+  delete process.env.ADMIN_PASSWORD_HASH;
   Object.assign(process.env, {
     NODE_ENV: 'production', RAILWAY_SERVICE_ID: 'test', RAILWAY_VOLUME_MOUNT_PATH: dir,
     DATA_DIR: dir, DEMO_CATALOG: '1', ADMIN_EMAIL: 'admin@example.test',
-    ADMIN_PASSWORD_HASH: salt + ':' + scryptSync(password, salt, 64).toString('hex'),
+    ADMIN_SETUP_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
     CURRENCY: 'CLP', STORE_PREVIEW: '1', FLOW_ENABLED: '0', FLOW_API_KEY: '', FLOW_SECRET_KEY: ''
   });
   const { app } = await import('../server/index.js');
@@ -39,6 +39,8 @@ test('vista previa de Railway con volumen, cupones y panel protegido', async t =
   assert.equal((await post('/orders', basket)).status, 403);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 0);
   assert.equal((await fetch(base + '/admin')).status, 401);
+  assert.equal(existsSync(join(dir, 'admin-inicial.txt')), false);
+  const password = privateDecrypt({ key: privateKey, oaepHash: 'sha256' }, readFileSync(join(dir, 'admin-inicial.enc'))).toString();
   const login = await post('/login', { email: process.env.ADMIN_EMAIL, password });
   assert.equal(login.status, 200);
   const cookie = login.headers.get('set-cookie');

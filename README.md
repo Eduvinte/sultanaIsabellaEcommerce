@@ -53,11 +53,11 @@ El servidor consulta el [estado de la orden](https://developers.flow.cl/docs/tut
 
 ## Vista previa en Railway
 
-Vincula la rama de despliegue al servicio y monta un volumen en `/app/data`. Usa Node 24, `HOST=0.0.0.0`, `DATA_DIR=/app/data`, `NODE_ENV=production`, `CURRENCY=CLP`, `SECURE_COOKIES=1` y el origen HTTPS público. El servicio verifica la ruta del volumen antes de iniciar. `railway.json` configura la compilación, el arranque y la comprobación de salud en `/api/health`.
+Vincula la rama de despliegue al servicio y monta un volumen en `/app/data`. Usa Node 24, `HOST=0.0.0.0`, `DATA_DIR=/app/data`, `NODE_ENV=production`, `CURRENCY=CLP`, `SECURE_COOKIES=1` y el origen HTTPS público. El servicio verifica la ruta del volumen antes de iniciar. Configura en Railway la compilación con `npm run build`, el arranque con `npm start` y la comprobación de salud en `/api/health`.
 
 Con `STORE_PREVIEW=1` el catálogo, la bolsa y los descuentos funcionan, el servidor rechaza los pedidos y Flow queda deshabilitado. El panel permite gestionar los productos. Tras revisar los precios, cambia a `STORE_PREVIEW=0` para admitir pedidos manuales. Mantén `FLOW_ENABLED=0` hasta validar los pagos por separado.
 
-Configura `ADMIN_EMAIL` y una sola de estas variables privadas, `ADMIN_PASSWORD_HASH` (sal aleatoria de 16 bytes y resultado de scrypt de Node de 64 bytes, ambos hexadecimales separados por dos puntos) o `ADMIN_PASSWORD`. Las claves y los datos del volumen quedan fuera del repositorio.
+Para generar el acceso en el primer arranque, configura `ADMIN_EMAIL` y `ADMIN_SETUP_PUBLIC_KEY` con la clave pública RSA en formato SPKI DER codificado en base64. La contraseña se genera en el servidor y se entrega cifrada en `admin-inicial.enc` dentro del volumen. Usa la clave privada local para descifrarla con RSA-OAEP y SHA-256. Guarda la clave privada fuera del repositorio. Para cambiar la contraseña puedes configurar `ADMIN_PASSWORD` en las variables privadas del servicio.
 
 ## Configuración
 
