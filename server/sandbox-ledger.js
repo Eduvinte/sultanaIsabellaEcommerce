@@ -193,12 +193,16 @@ export function ship(ref, body) {
   });
 }
 
-export function validateRefund(row, amount) {
+function validateBalance(row, amount) {
   if (!refundable(row.state) || !row.tx_id || !row.transaction_code) reject('Verifica la transacción antes de reembolsar.', 409);
   const remaining = total(row) - row.refunded;
   if (!Number.isSafeInteger(amount) || amount % 100 || amount < 100 || amount > remaining) {
     reject('El monto supera el saldo o no corresponde a pesos enteros.', 409);
   }
+}
+
+export function validateRefund(row, amount) {
+  validateBalance(row, amount);
   if (!row.max_refund || amount < row.min_refund || amount > row.max_refund) {
     reject('El importe no está dentro de los límites de reembolso de SumUp.', 409);
   }
@@ -223,7 +227,10 @@ export function requestReturn(ref, body) {
       quantity = integer(body.quantity, 'Unidades', 1, line.quantity - previous);
       if (lineRefund(order, line.id, previous, quantity) !== body.amount) reject('Revisa el monto con descuento.', 409);
     }
-    validateRefund(row, body.amount);
+    // Se puede recibir una pieza antes de que SumUp permita devolver su importe.
+    // markSending siempre comprueba los límites del proveedor con la transacción actualizada.
+    if (physical) validateBalance(row, body.amount);
+    else validateRefund(row, body.amount);
     const stamp = now();
     db.prepare(`INSERT INTO sumup_returns(id,reference,amount,baseline,reason,product,quantity,physical,status,created,updated,actor)
       VALUES (?,?,?,?,?,?,?,?,'REQUESTED',?,?,?)`).run(body.id, ref, body.amount, row.refunded, reason,

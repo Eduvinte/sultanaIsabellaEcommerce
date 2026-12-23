@@ -298,6 +298,47 @@ test('SumUp cobra el envío una sola vez y conserva la tarifa aunque cambien las
   assert.equal(api.refunds[0].amount, 1341);
 });
 
+test('se reciben los aretes una sola vez y el reembolso sin despacho espera el límite de SumUp', async t => {
+  const api = provider(t);
+  const { reference: ref } = await createSandboxOrder({
+    items: [{ id: 1, quantity: 1 }], delivery: destination, token: randomUUID(), expectedTotal: 461000
+  });
+  api.pay();
+  api.tx.links[0].min_amount = 4610;
+  const id = randomUUID();
+  const item = { product: 1, quantity: 1 };
+  // Mientras no se despache, el reembolso está sujeto a los mismos límites que uno sin pieza.
+  await assert.rejects(request(ref, id, 149000, item), { status: 409 });
+  for (const status of ['PREPARING', 'SENT', 'DELIVERED']) {
+    await action(ref, 'ship', { status, carrier: 'Simulación', tracking: 'PRUEBA' });
+  }
+  await assert.rejects(request(ref, id, 149000), { status: 409 });
+  await assert.rejects(request(ref, id, 461000, item), { status: 409 });
+  await request(ref, id, 149000, item);
+  await action(ref, 'approve', { id });
+  assert.equal(allocations().stock.get(1), 1);
+  await action(ref, 'receive', { id, restock: true });
+  await assert.rejects(action(ref, 'receive', { id, restock: true }), { status: 409 });
+  await assert.rejects(action(ref, 'refund', { id }), { status: 409 });
+  await assert.rejects(request(ref, randomUUID(), 461000), { status: 409 });
+  assert.equal(allocations().stock.get(1), 0);
+  assert.equal(view(ref).returns[0].status, 'RECEIVED');
+  assert.equal(view(ref).refunded, 0);
+  assert.deepEqual(api.refunds, []);
+  api.tx.links[0].min_amount = 1;
+  await refreshSandboxOrder(ref);
+  assert.deepEqual(api.refunds, []);
+  const row = await action(ref, 'refund', { id });
+  assert.deepEqual(api.refunds, [{ amount: 1490 }]);
+  assert.equal(row.returns[0].status, 'CONFIRMED');
+  assert.equal(row.state, 'PARTIAL');
+  assert.equal(row.refunded, 149000);
+  assert.equal(row.total - row.refunded, row.delivery.fee);
+  assert.equal(row.shipping, 'DELIVERED');
+  assert.equal(allocations().stock.get(1), 0);
+  await assert.rejects(request(ref, randomUUID(), 149000, item));
+});
+
 test('el retiro usa su propio estado y no se puede inventar un despacho con costo', async t => {
   const api = provider(t);
   const ref = await start();

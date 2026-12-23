@@ -13,10 +13,18 @@ const endpoint = '/admin/sumup/checkouts';
 const labels = { ...states, ...returns };
 const alertStates = ['DISPUTED','REVIEW','FAILED','ERROR','UNKNOWN'];
 const stockItems = order => order.lines.map(l => l.quantity + ' × ' + l.name).join(', ');
+const canReceive = row => ['SENT','DELIVERED'].includes(row.shipping);
+const withinLimits = (row, amount) => row.maxRefund > 0 && amount >= row.minRefund && amount <= row.maxRefund;
+
+function RefundLimit({ row, amount }) {
+  return <p role="status">El reembolso de {pesos(amount)} sigue pendiente. {row.maxRefund > 0 && row.minRefund === row.maxRefund
+    ? 'SumUp solo admite ' + pesos(row.maxRefund) + ' para esta transacción.'
+    : 'SumUp no admite este importe por ahora.'} Pulsa «Verificar» para consultar los límites. No se enviará automáticamente.</p>;
+}
 
 function Status({ value }) {
-  const tone = ['PAID','CONFIRMED','APPROVED','RECEIVED'].includes(value) ? 'green' :
-    [...alertStates,'DENIED'].includes(value) ? 'red' : ['PENDING','CHECK','REQUESTED','REFUND_PENDING'].includes(value) ? 'amber' : '';
+  const tone = ['PAID','CONFIRMED','APPROVED'].includes(value) ? 'green' :
+    [...alertStates,'DENIED'].includes(value) ? 'red' : ['PENDING','CHECK','REQUESTED','RECEIVED','REFUND_PENDING'].includes(value) ? 'amber' : '';
   return <span className={'badge ' + tone}><i aria-hidden="true" />{labels[value]}</span>;
 }
 
@@ -70,7 +78,8 @@ function ActivityLog({ reference, pick, version }) {
 }
 
 function ReturnForm({ row, act, close }) {
-  const [type, setType] = useState('full');
+  const [type, setType] = useState(canReceive(row) && row.lines.length === 1 && row.delivery?.fee && !row.refunded
+    ? String(row.lines[0].id) : 'full');
   const [units, setUnits] = useState(1);
   const [custom, setCustom] = useState('');
   const line = row.lines.find(l => String(l.id) === type);
@@ -78,8 +87,9 @@ function ReturnForm({ row, act, close }) {
     .reduce((n, r) => n + r.quantity, 0);
   const amount = line ? lineRefund(row, line.id, previous, units) :
     type === 'full' ? row.total - row.refunded : Number(custom) * 100;
-  const eligible = Number.isSafeInteger(amount) && amount >= row.minRefund && amount <= row.maxRefund &&
-    amount > 0 && (!line || (units > 0 && units <= line.quantity - previous));
+  const physical = line && canReceive(row);
+  const eligible = Number.isSafeInteger(amount) && amount > 0 && amount <= row.total - row.refunded &&
+    (physical || withinLimits(row, amount)) && (!line || (Number.isInteger(units) && units > 0 && units <= line.quantity - previous));
   async function submit(e) {
     e.preventDefault();
     const reason = new FormData(e.currentTarget).get('reason');
@@ -89,7 +99,7 @@ function ReturnForm({ row, act, close }) {
   }
   return <form className="su-stack" onSubmit={submit}>
     <Field label="Tipo de reembolso"><select value={type} onChange={e => { setType(e.target.value); setUnits(1); }}>
-      <option value="full">Saldo completo</option>
+      <option value="full">{row.delivery?.fee && !row.refunded ? 'Saldo completo con despacho' : 'Saldo completo'}</option>
       {row.minRefund !== row.maxRefund && <option value="amount">Monto específico</option>}
       {row.lines.filter(l => l.id).map(l => <option key={l.id} value={l.id}>Por pieza · {l.name}</option>)}
     </select></Field>
@@ -98,10 +108,11 @@ function ReturnForm({ row, act, close }) {
         required onChange={e => setCustom(e.target.value)} /></Field>}
     {line && <Field label="Unidades a devolver"><input type="number" min="1" max={line.quantity - previous}
       required value={units} onChange={e => setUnits(Number(e.target.value))} /></Field>}
-    <p>{line ? 'El valor incluye la proporción del descuento. Si la pieza ya salió, confirma su recepción antes de reembolsar.'
+    <p>{line ? 'El valor incluye el descuento proporcional y excluye el despacho. Si la pieza ya salió, confirma su recepción antes de reembolsar.'
       : 'Reembolso de dinero. Si necesitas registrar la recepción física, selecciona la opción por pieza.'}</p>
     <Field label="Motivo de la devolución"><textarea name="reason" rows="2" maxLength={300} required /></Field>
     <b>Importe solicitado · {pesos(amount)}</b>
+    {eligible && physical && !withinLimits(row, amount) && <p role="status">Puedes recibir y reponer la pieza. SumUp aún no admite este importe y el reembolso quedará pendiente.</p>}
     {!eligible && <ErrorText>Revisa las unidades y los límites de la transacción.</ErrorText>}
     <div className="su-actions">
       <button type="submit" className="button compact" disabled={!eligible}>Registrar solicitud</button>
@@ -115,6 +126,8 @@ function ReturnActions({ item, act, row }) {
   const [restock, setRestock] = useState(false);
   const { id, status } = item;
   const piece = row.lines.find(l => l.id === item.product);
+  const ready = status === 'RECEIVED' || (status === 'APPROVED' && !item.physical);
+  const allowed = ready && refundable(row.state) && withinLimits(row, item.amount) && row.refunded === item.baseline;
   const send = async (action, extra) => {
     if (await act(action, { id, ...extra })) setStep('');
   };
@@ -124,6 +137,7 @@ function ReturnActions({ item, act, row }) {
     <p>{item.reason}</p>
     <small>{when(item.created)} · {item.actor}</small>
     {item.restock === 1 && <p>Reposición registrada en Sandbox.</p>}
+    {ready && !allowed && <RefundLimit row={row} amount={item.amount} />}
     {item.decision && <p>Motivo del rechazo · {item.decision}</p>}
     {['SENDING','CHECK'].includes(status) && <p>Solicitado a SumUp. Usa Verificar para actualizar sin volver a enviarlo.</p>}
     {step === 'deny' ? <form className="su-stack" onSubmit={e => {
@@ -133,7 +147,7 @@ function ReturnActions({ item, act, row }) {
       <Field label="Motivo del rechazo"><input name="note" required maxLength={300} /></Field>
       <div className="su-actions"><button className="button compact">Confirmar rechazo</button>
         <button type="button" className="text-link" onClick={() => setStep('')}>Volver</button></div>
-    </form> : step === 'refund' && ['APPROVED','RECEIVED'].includes(status) ? <>
+    </form> : step === 'refund' && allowed ? <>
       <p>Se solicitará a SumUp Sandbox devolver {pesos(item.amount)} en la transacción {row.transactionCode}.</p>
       <div className="su-actions">
         <button className="button compact" onClick={() => send('refund')}>Confirmar reembolso de prueba</button>
@@ -146,7 +160,7 @@ function ReturnActions({ item, act, row }) {
           Reponer en inventario de prueba</label>
         <button className="button compact" onClick={() => send('receive', { restock })}>Confirmar recepción</button>
       </>}
-      {(status === 'RECEIVED' || (status === 'APPROVED' && !item.physical)) &&
+      {allowed &&
         <button className="button compact" onClick={() => setStep('refund')}>Reembolsar {pesos(item.amount)}</button>}
       {['REQUESTED','APPROVED'].includes(status) &&
         <button className="text-link" onClick={() => setStep('deny')}>Denegar</button>}
@@ -217,7 +231,7 @@ function OrderDetails({ row, close, busy, act, error, message, stock, products }
           : <p>{row.verifiedAt && row.transactionCode && row.minRefund ?
             'SumUp no habilitó un monto reembolsable para esta operación.' :
             'Verifica el pago para consultar la disponibilidad de reembolsos en SumUp.'}</p>)}
-        {clear && row.maxRefund > 0 && (form ? <ReturnForm row={row} act={act} close={() => setForm(false)} /> :
+        {clear && (row.maxRefund > 0 || (canReceive(row) && row.transactionCode)) && (form ? <ReturnForm row={row} act={act} close={() => setForm(false)} /> :
           <div><button className="button compact secondary" onClick={() => setForm(true)}>Solicitar devolución</button></div>)}
         {!row.returns.length && !clear && <p>Sin solicitudes registradas.</p>}
         {row.returns.map(item => <ReturnActions key={item.id} item={item} row={row} act={act} />)}
