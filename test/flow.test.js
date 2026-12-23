@@ -75,7 +75,7 @@ after(() => {
 
 function input() {
   return {
-    name: 'Prueba', email: 'prueba@example.test', token: randomUUID(), items: [{ id: 1, quantity: 1 }],
+    name: 'Prueba', email: 'prueba@example.test', token: randomUUID(), delivery: { method: 'pickup' }, items: [{ id: 1, quantity: 1 }],
     code: 'ISABELLA10', expectedTotal: 134100, paymentMethod: 'flow'
   };
 }

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ImagePlus, Plus } from 'lucide-react';
 import { categories, money } from '../shared/catalog.js';
+import { deliveryTotal } from '../shared/shipping.js';
+import { DeliverySummary, DispatchEditor } from './Delivery.jsx';
 import { api, Dialog, ErrorText, Field } from './ui.jsx';
 
 const localDate = value => {
@@ -183,6 +185,16 @@ export function OrderDetail({ row, flowEnabled, close, complete }) {
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState('');
   const [copied, setCopied] = useState(false);
+  async function dispatch(body) {
+    setBusy(true);
+    try {
+      await api('/admin/orders/' + row.id + '/dispatch', { method: 'PUT', body });
+      await complete('Despacho actualizado.');
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
   const payment = row.payment_state || (link && 'Pendiente');
   const statuses = payment ? (row.status === 'Confirmado' ? ['Entregado'] : [])
     : row.status === 'Pendiente' ? ['Confirmado', 'Cancelado'] : row.status === 'Confirmado' ? ['Entregado', 'Cancelado'] : [];
@@ -215,10 +227,13 @@ export function OrderDetail({ row, flowEnabled, close, complete }) {
     <div className="order-meta"><strong>{row.name}</strong><span>{row.email}</span>{row.phone && <span>{row.phone}</span>}{row.notes && <p>{row.notes}</p>}</div>
     <ul className="order-lines">{row.lines.map(line => <li key={line.id}><span>{line.quantity} × {line.name}</span><span>{money(line.price * line.quantity, row.currency)}</span></li>)}</ul>
     {row.coupon_code && <p>Descuento {row.coupon_code} · {money(row.discount, row.currency)}</p>}
-    <p><strong>Total {money(row.subtotal - row.discount, row.currency)}</strong></p>
+    <DeliverySummary row={row}/>
+    <p><strong>Total {money(deliveryTotal(row), row.currency)}</strong></p>
     <p>Estado actual · {row.status}</p>
+    {row.delivery && row.delivery.method !== 'pickup' && ['Confirmado','Entregado'].includes(row.status) &&
+      <DispatchEditor row={row} save={dispatch} disabled={busy} label="Guardar despacho" />}
     {payment && <p>Flow · {payment}{row.flow_order && ' · N.º ' + row.flow_order}{row.environment === 'sandbox' && ' (prueba)'}</p>}
-    {row.status === 'Pendiente' && row.currency === 'CLP' && row.subtotal > row.discount &&
+    {row.status === 'Pendiente' && row.currency === 'CLP' && deliveryTotal(row) > 0 &&
       <div className="flow-controls">
         {flowEnabled && !link && <>
           {!payment && <p>Al crear el enlace, Flow pasará a confirmar el pago. El enlace vence en 30 minutos.</p>}

@@ -16,8 +16,11 @@ Object.assign(process.env, {
 const { db } = await import('../server/db.js');
 const { createSandboxOrder, refreshSandboxOrder, sandboxAction, reconcileSandbox, sumupWebhook } = await import('../server/sumup.js');
 const { allocations, history, read, details } = await import('../server/sandbox-ledger.js');
+const { shippingSettings, saveShippingSettings } = await import('../server/shipping.js');
+const destination = { method: 'home', commune: '13101', recipient: 'Prueba', address: 'Dirección de prueba 12', phone: '+56912345678' };
 const { adminData } = await import('../server/commerce.js');
 const before = adminData();
+test.afterEach(() => db.prepare("DELETE FROM settings WHERE key='shipping_clp'").run());
 test.beforeEach(() => {
   db.exec('DELETE FROM sumup_activity; DELETE FROM sumup_returns; DELETE FROM sumup_operations; DELETE FROM sumup_sandbox_orders;');
 });
@@ -78,7 +81,7 @@ function provider(t) {
   };
   return fixture;
 }
-const basket = () => ({ items: [{ id: 2, quantity: 2 }], code: 'ISABELLA10', token: randomUUID(), expectedTotal: 268200 });
+const basket = () => ({ delivery: { method: 'pickup' }, items: [{ id: 2, quantity: 2 }], code: 'ISABELLA10', token: randomUUID(), expectedTotal: 268200 });
 const start = async () => (await createSandboxOrder(basket())).reference;
 const action = (ref, action, body = {}) => sandboxAction(ref, { ...body, action });
 const request = (ref, id, amount = 268200, more = {}) => action(ref, 'request', { id, amount, reason: 'Prueba local', ...more });
@@ -136,10 +139,11 @@ test('recupera una creación incierta, detecta falta de red y reconcilia un cont
 
 test('entrega, devolución por pieza con cupón, reposición única y reembolso del saldo', async t => {
   const api = provider(t);
-  const ref = await start();
+  saveShippingSettings({ ...shippingSettings(), collect: true });
+  const { reference: ref } = await createSandboxOrder({ ...basket(), delivery: { ...destination, method: 'collect' } });
   api.pay();
   await assert.rejects(action(ref, 'ship', { status: 'DELIVERED' }));
-  for (const status of ['PREPARING','SENT','DELIVERED']) await action(ref, 'ship', { status, tracking: 'TEST' });
+  for (const status of ['PREPARING','SENT','DELIVERED']) await action(ref, 'ship', { status, tracking: 'TEST', carrier: 'Transporte de prueba' });
   const id = randomUUID();
   await assert.rejects(request(ref, id, 149000, { product: 2, quantity: 1 }));
   await request(ref, id, 134100, { product: 2, quantity: 1 });
@@ -252,11 +256,57 @@ test('un error definitivo del proveedor no confirma un reembolso ni repone la pi
 test('las reservas de Sandbox respetan la disponibilidad y se recuperan al cancelar', async t => {
   const api = provider(t);
   const full = () => createSandboxOrder({
-    items: [{ id: 3, quantity: 4 }], expectedTotal: 636000, token: randomUUID()
+    delivery: { method: 'pickup' }, items: [{ id: 3, quantity: 4 }], expectedTotal: 636000, token: randomUUID()
   });
   const order = await full();
   await assert.rejects(full(), { status: 409 });
   assert.equal(api.payments.length, 1);
   await action(order.reference, 'cancel');
   assert.equal((await full()).inventory, 'RESERVED');
+});
+
+test('SumUp cobra el envío una sola vez y conserva la tarifa aunque cambien las reglas', async t => {
+  const api = provider(t);
+  const body = { ...basket(), delivery: { ...destination, fee: 0 }, expectedTotal: 580200 };
+  const order = await createSandboxOrder(body);
+  assert.equal(api.co.amount, 5802);
+  assert.equal(order.delivery.fee, 312000);
+  assert.equal(order.delivery.origin, '13301');
+  assert.equal(JSON.stringify(api.co).includes(destination.address), false);
+  const config = shippingSettings();
+  saveShippingSettings({ ...config, exceptions: { '13101': 5000 } });
+  assert.equal((await createSandboxOrder(body)).reference, order.reference);
+  await assert.rejects(createSandboxOrder({ ...body, delivery: { ...destination, commune: '08101' } }), { status: 409 });
+  await assert.rejects(createSandboxOrder({ ...body, token: randomUUID() }), { status: 409 });
+  api.pay();
+  const ref = order.reference;
+  const paid = await refreshSandboxOrder(ref);
+  assert.equal(paid.total, 580200);
+  assert.equal(lineRefund(paid, 2, 0, 2), 268200);
+  await action(ref, 'ship', { status: 'PREPARING' });
+  await assert.rejects(action(ref, 'ship', { status: 'SENT' }));
+  await action(ref, 'ship', { status: 'SENT', carrier: 'Otro', cost: 3600, tracking: '123ABC' });
+  const edited = await action(ref, 'dispatch', { carrier: 'CorreosChile', cost: 3400, tracking: 'XYZ' });
+  assert.equal(edited.dispatch.cost, 3400);
+  assert.equal(edited.tracking, 'XYZ');
+  assert.equal(edited.total, 580200);
+  const id = randomUUID();
+  await request(ref, id, 134100, { product: 2, quantity: 1 });
+  await action(ref, 'approve', { id });
+  await action(ref, 'receive', { id, restock: true });
+  await action(ref, 'refund', { id });
+  assert.equal(api.refunds[0].amount, 1341);
+});
+
+test('el retiro usa su propio estado y no se puede inventar un despacho con costo', async t => {
+  const api = provider(t);
+  const ref = await start();
+  api.pay();
+  await action(ref, 'ship', { status: 'PREPARING' });
+  await assert.rejects(action(ref, 'ship', { status: 'SENT', carrier: 'Otro' }), { status: 409 });
+  await action(ref, 'ship', { status: 'READY' });
+  const row = await action(ref, 'ship', { status: 'DELIVERED' });
+  assert.equal(row.delivery.fee, 0);
+  assert.equal(row.shipping, 'DELIVERED');
+  await assert.rejects(action(ref, 'dispatch', { carrier: 'Otro', cost: 1000 }), { status: 409 });
 });

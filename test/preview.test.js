@@ -34,6 +34,11 @@ test('vista previa de Railway con volumen, cupones y panel protegido', async t =
   const catalog = await (await fetch(base + '/catalog')).json();
   assert.equal(catalog.preview, true);
   assert.equal(catalog.flowEnabled, false);
+  assert.equal(catalog.shipping.rates['13'], 3120);
+  const update = (body, cookie = '') => fetch(base + '/admin/shipping', {
+    method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body)
+  });
+  assert.equal((await update(catalog.shipping)).status, 401);
   const basket = { items: [{ id: 2, quantity: 1 }], code: 'ISABELLA10' };
   assert.equal((await (await post('/quote', basket)).json()).total, 134100);
   assert.equal((await post('/orders', basket)).status, 403);
@@ -48,4 +53,7 @@ test('vista previa de Railway con volumen, cupones y panel protegido', async t =
   const admin = await fetch(base + '/admin', { headers: { cookie: cookie.split(';')[0] } });
   assert.equal(admin.status, 200);
   assert.equal((await admin.json()).products.length, 4);
+  const change = { ...catalog.shipping, exceptions: { '13301': 2500 } };
+  assert.equal((await update(change, cookie.split(';')[0])).status, 200);
+  assert.equal((await (await fetch(base + '/catalog')).json()).shipping.exceptions['13301'], 2500);
 });

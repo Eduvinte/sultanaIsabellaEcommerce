@@ -69,6 +69,18 @@ export function transaction(work) {
   }
 }
 
+// Los pedidos previos conservan su importe sin asumir un método de entrega.
+transaction(() => {
+  for (const table of ['orders', 'sumup_sandbox_orders']) {
+    const columns = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name);
+    for (const [name, type] of Object.entries({
+      delivery: 'TEXT', shipping_fee: 'INTEGER NOT NULL DEFAULT 0', dispatch: 'TEXT'
+    })) {
+      if (!columns.includes(name)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + type);
+    }
+  }
+});
+
 if (process.env.DEMO_CATALOG !== '0') {
   transaction(() => {
     if (db.prepare("SELECT 1 FROM settings WHERE key = 'seeded'").get()) return;

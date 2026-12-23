@@ -56,7 +56,7 @@ test('SumUp solo en vista previa, con sesión administrativa y comercio Sandbox 
   });
 
   const path = '/admin/sumup/checkouts';
-  const basket = { items: [{ id: 2, quantity: 1 }], code: 'ISABELLA10', expectedTotal: 134100, token: randomUUID() };
+  const basket = { delivery: { method: 'pickup' }, items: [{ id: 2, quantity: 1 }], code: 'ISABELLA10', expectedTotal: 134100, token: randomUUID() };
   const hook = '/sumup/webhook';
   const event = { id, event_type: 'CHECKOUT_STATUS_CHANGED', status: 'PAID' };
   assert.equal((await get('/catalog')).sumupSandbox, false);

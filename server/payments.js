@@ -3,7 +3,7 @@ import { order, reject, reservePayment, settlePayment } from './commerce.js';
 import { configured, createPayment, enabled, environment, FlowError, paymentStatus } from './flow.js';
 
 const read = db.prepare(
-  'SELECT f.*, o.reference, o.email, o.currency, o.subtotal - o.discount AS total ' +
+  'SELECT f.*, o.reference, o.email, o.currency, o.subtotal - o.discount + o.shipping_fee AS total ' +
   'FROM flow_payments f JOIN orders o ON o.id = f.order_id WHERE f.order_id = ?'
 );
 const inProgress = new Map();

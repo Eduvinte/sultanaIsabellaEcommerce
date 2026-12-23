@@ -11,6 +11,7 @@ import {
   sandboxAction, reconcileSandbox
 } from './sumup.js';
 import { allocations, history } from './sandbox-ledger.js';
+import { saveOrderDispatch, saveShippingSettings } from './shipping.js';
 import { adminLink, callback, placeOrder, receipt, reconcile, refreshPayment } from './payments.js';
 import {
   adminData, catalog, deleteProduct, integer, quote, reject,
@@ -95,6 +96,8 @@ app.post('/api/admin/sumup/checkouts/:reference/refresh', async (req, res) => {
 });
 
 const idOf = req => integer(Number(req.params.id), 'Identificador', 1, Number.MAX_SAFE_INTEGER);
+app.put('/api/admin/shipping', (req, res) => res.json(saveShippingSettings(req.body || {})));
+app.put('/api/admin/orders/:id/dispatch', (req, res) => res.json(saveOrderDispatch(idOf(req), req.body || {})));
 for (const [resource, save, remove] of [
   ['products', saveProduct, deleteProduct],
   ['offers', saveOffer, id => removePromotion('offers', id)],

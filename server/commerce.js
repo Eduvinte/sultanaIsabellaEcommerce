@@ -1,3 +1,6 @@
+import { integer, reject, text } from './validation.js';
+import { priceDelivery, sameDelivery, shippingSettings, unpackDelivery } from './shipping.js';
+export { integer, reject, text } from './validation.js';
 import { randomBytes } from 'node:crypto';
 import { categories } from '../shared/catalog.js';
 import { db, transaction } from './db.js';
@@ -7,21 +10,6 @@ const currency = process.env.CURRENCY || 'MXN';
 const preview = process.env.STORE_PREVIEW === '1';
 const maxAmount = 100_000_000;
 new Intl.NumberFormat('es', { style: 'currency', currency }).format(1);
-
-export function reject(message, status = 400) {
-  throw Object.assign(new Error(message), { status });
-}
-
-export function text(value, label, max, required = true) {
-  const result = typeof value === 'string' ? value.trim() : '';
-  if (result.length > max || (required && !result)) reject(`Revisa el campo «${label}».`);
-  return result;
-}
-
-export function integer(value, label, min, max) {
-  if (!Number.isSafeInteger(value) || value < min || value > max) reject(`Revisa el campo «${label}».`);
-  return value;
-}
 
 function amount(value, label, min = 1) {
   integer(value, label, min, maxAmount);
@@ -57,6 +45,7 @@ export function catalog() {
   return {
     currency,
     preview,
+    shipping: shippingSettings(),
     flowEnabled: flowEnabled && !preview,
     products: listProducts.all().filter(p => p.published).map(p => {
       const { offer_price, active, starts, ends, published, ...product } = p;
@@ -68,6 +57,7 @@ export function catalog() {
 export function adminData() {
   return {
     currency,
+    shipping: shippingSettings(),
     flowEnabled,
     products: listProducts.all(),
     offers: db.prepare('SELECT * FROM offers ORDER BY id DESC').all().map(row => ({ ...row, live: isLive(row) })),
@@ -75,7 +65,7 @@ export function adminData() {
     orders: db.prepare(`
       SELECT o.*, f.state AS payment_state, f.flow_order, f.environment
       FROM orders o LEFT JOIN flow_payments f ON f.order_id = o.id ORDER BY o.id DESC
-    `).all().map(({ token, lines, ...row }) => ({ ...row, lines: JSON.parse(lines) }))
+    `).all().map(({ token, lines, ...row }) => ({ ...row, ...unpackDelivery(row), lines: JSON.parse(lines) }))
   };
 }
 
@@ -175,7 +165,7 @@ export function removePromotion(table, id) {
   if (!db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id).changes) reject('Este registro ya no está disponible.', 404);
 }
 
-export function quote(body) {
+export function quote(body, checkout = false) {
   if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 50) reject('Agrega productos a tu bolsa.');
   const now = new Date().toISOString();
   const available = new Map(catalog().products.map(p => [p.id, p]));
@@ -200,7 +190,9 @@ export function quote(body) {
       ? Math.round(subtotal / unit * coupon.value / 100) * unit
       : Math.min(subtotal, coupon.value);
   }
-  return { lines, subtotal, discount, total: subtotal - discount, currency, couponId: coupon?.id ?? null, code: code || null };
+  const delivery = priceDelivery(body.delivery, subtotal - discount, checkout);
+  const total = subtotal - discount + (delivery?.fee ?? 0);
+  return { lines, subtotal, discount, delivery, total, currency, couponId: coupon?.id ?? null, code: code || null };
 }
 
 export function order(body) {
@@ -213,9 +205,13 @@ export function order(body) {
   const phone = text(body.phone, 'Teléfono', 40, false);
   const notes = text(body.notes, 'Notas', 500, false);
   return transaction(() => {
-    const existing = db.prepare('SELECT id, reference, subtotal - discount AS total, currency FROM orders WHERE token = ?').get(token);
-    if (existing) return existing;
-    const priced = quote(body);
+    const existing = db.prepare('SELECT * FROM orders WHERE token = ?').get(token);
+    if (existing) {
+      if (!sameDelivery(existing, body.delivery)) reject('La entrega cambió. Revisa el pedido anterior.', 409);
+      return { id: existing.id, reference: existing.reference, currency: existing.currency,
+        total: existing.subtotal - existing.discount + existing.shipping_fee };
+    }
+    const priced = quote(body, true);
     if (body.expectedTotal !== priced.total) reject('El total cambió. Revisa la bolsa y vuelve a confirmar.', 409);
     if (body.paymentMethod && !['manual', 'flow'].includes(body.paymentMethod)) reject('Medio de pago inválido.');
     const reference = 'SI-' + randomBytes(6).toString('hex').toUpperCase();
@@ -229,6 +225,8 @@ export function order(body) {
     `).run(token, reference, name, email, phone, notes, JSON.stringify(priced.lines), priced.subtotal, priced.discount,
       priced.currency, priced.couponId, priced.code, new Date().toISOString());
     const id = Number(result.lastInsertRowid);
+    if (priced.delivery) db.prepare('UPDATE orders SET delivery=?, shipping_fee=? WHERE id=?')
+      .run(JSON.stringify(priced.delivery), priced.delivery.fee, id);
     const startFlow = body.paymentMethod === 'flow';
     if (startFlow) reservePayment(id);
     return { id, reference, total: priced.total, currency: priced.currency, startFlow };
@@ -245,7 +243,7 @@ const transitions = {
 // Se ejecuta dentro de la misma transacción que reserva el inventario.
 export function reservePayment(id) {
   const current = requireRow('orders', id);
-  const total = current.subtotal - current.discount;
+  const total = current.subtotal - current.discount + current.shipping_fee;
   if (!flowEnabled || current.status !== 'Pendiente' || current.currency !== 'CLP'
     || total <= 0 || !Number.isSafeInteger(total / 100)) reject('Este pedido no está disponible para pago con Flow.', 409);
   db.prepare('INSERT INTO flow_payments (order_id, environment, receipt, checked_at) VALUES (?, ?, ?, ?)')

@@ -59,12 +59,31 @@ Con `STORE_PREVIEW=1` el catálogo, la bolsa y los descuentos funcionan, el serv
 
 Para generar el acceso en el primer arranque, configura `ADMIN_EMAIL` y `ADMIN_SETUP_PUBLIC_KEY` con la clave pública RSA en formato SPKI DER codificado en base64. La contraseña se genera en el servidor y se entrega cifrada en `admin-inicial.enc` dentro del volumen. Usa la clave privada local para descifrarla con RSA-OAEP y SHA-256. Guarda la clave privada fuera del repositorio. Para cambiar la contraseña puedes configurar `ADMIN_PASSWORD` en las variables privadas del servicio.
 
+## Despachos manuales desde Colina
+
+En [Administración → Despachos](/admin?seccion=despachos) puedes simular y guardar tarifas fijas en pesos chilenos por pedido. La tienda usa un listado local de [regiones y comunas de Chile](https://github.com/bastianolea/cut_comunas/blob/master/datos/cut_comuna.csv). Funciona con `CURRENCY=CLP` y sin credenciales de transporte.
+
+Los valores iniciales extrapolan cinco consultas al [cotizador de CorreosChile](https://www.correos.cl/cotizador) para un paquete de hasta 500 g con entrega a domicilio desde Colina. Son estimaciones y se mantienen hasta que las edites.
+
+| Región de destino | Precio inicial | Comunas consultadas |
+| --- | ---: | --- |
+| Metropolitana | $3.120 | Santiago |
+| Arica y Parinacota, Tarapacá, Antofagasta, Atacama, Aysén y Magallanes | $5.420 | Antofagasta y Punta Arenas |
+| Las demás regiones | $4.160 | Valparaíso y Concepción |
+
+1. En **Excepciones por comuna**, reemplaza la tarifa regional o marca un destino sin cobertura. Pulsa **Aplicar regla** y luego **Guardar tarifas**. El simulador permite revisar los cambios antes de guardarlos.
+2. El retiro gratuito en Colina está habilitado para coordinarlo con el cliente. Puedes desactivarlo, ofrecer envío por pagar al transportista o fijar un mínimo para despacho gratis a domicilio. El mínimo se evalúa sobre los productos después de descuentos.
+3. La bolsa muestra el precio antes del pago. El servidor valida destino e importe y guarda la tarifa con cada pedido. En vista previa, prueba con datos ficticios desde la sesión de administración.
+4. Elige el transportista en persona. En **Pedidos**, registra la empresa, el seguimiento y lo pagado en sucursal. La diferencia se calcula sin alterar el total del pedido. La tienda no solicita retiros ni genera etiquetas.
+
+Para joyas, CorreosChile exige el envío como valor declarado. Revisa las [condiciones del servicio](https://www.correos.cl/web/correos-chile-empresas/condiciones-de-servicio) y confirma la aceptación, el precio y la cobertura antes del primer envío. El módulo no calcula recargos por peso, dimensiones o valor declarado.
+
 ## Compras de prueba con SumUp
 
 Esta integración solo admite Sandbox. En las variables privadas del servicio configura `SUMUP_API_KEY` y `SUMUP_MERCHANT_CODE` del comercio de prueba. Define `SUMUP_ENV=sandbox`, `SUMUP_SANDBOX_ENABLED=1`, `STORE_PREVIEW=1`, `FLOW_ENABLED=0`, `CURRENCY=CLP` y `PUBLIC_ORIGIN` con el origen HTTPS sin barra final. La clave se usa solo en el servidor. Antes de crear cada pago, el servidor consulta a SumUp y exige que coincidan el comercio y la moneda y que `sandbox` sea verdadero.
 
 1. Entra en `/admin?seccion=pedidos` y selecciona **Probar compra**. Solo la sesión de administración permite iniciar una prueba.
-2. Agrega una pieza, aplica un cupón si corresponde y elige **Probar con SumUp**. Usa únicamente una [tarjeta ficticia de SumUp](https://developer.sumup.com/online-payments/testing/) en la [página de pago alojada por SumUp](https://developer.sumup.com/online-payments/checkouts/hosted-checkout/).
+2. Agrega una pieza, aplica un cupón si corresponde, elige la entrega y pulsa **Probar con SumUp**. Usa únicamente una [tarjeta ficticia de SumUp](https://developer.sumup.com/online-payments/testing/) en la [página de pago alojada por SumUp](https://developer.sumup.com/online-payments/checkouts/hosted-checkout/).
 3. Vuelve al panel desde la página de pago. El servidor verifica la referencia, el identificador, la moneda, el importe y el comercio mediante la API. La ruta pública `/api/sumup/webhook` recibe [avisos de SumUp](https://developer.sumup.com/online-payments/webhooks/) y consulta esa misma API. Si un pago queda pendiente, pulsa **Verificar**.
 
 ### Operación de Sandbox

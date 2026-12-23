@@ -2,7 +2,8 @@
 // acumulativamente para asignar cada peso exactamente una vez.
 export function lineRefund(order, product, previous, count) {
   let before = 0;
-  const paid = amount => Math.round(amount / order.subtotal * (order.total / 100)) * 100;
+  const goods = order.total - (order.delivery?.fee ?? 0);
+  const paid = amount => Math.round(amount / order.subtotal * (goods / 100)) * 100;
   for (const line of order.lines) {
     if (line.id === product) {
       const start = before + previous * line.price;
@@ -20,7 +21,7 @@ export const states = {
   REVERSED: 'Pago revertido', REVIEW: 'En revisión', REFUND_PENDING: 'Reembolso en curso'
 };
 export const shipments = {
-  WAITING: 'Sin preparar', PREPARING: 'En preparación', SENT: 'Enviado', DELIVERED: 'Entregado', CANCELLED: 'Cancelado'
+  WAITING: 'Sin preparar', PREPARING: 'En preparación', READY: 'Listo para retiro', SENT: 'Enviado', DELIVERED: 'Entregado', CANCELLED: 'Cancelado'
 };
 export const returns = {
   REQUESTED: 'Solicitada', APPROVED: 'Aprobada', DENIED: 'Denegada', RECEIVED: 'Recibida',

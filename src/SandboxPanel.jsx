@@ -3,6 +3,7 @@ import { ArrowRight, ChevronRight, CircleAlert, RefreshCw, Search, ShoppingBag }
 import { money } from '../shared/catalog.js';
 import { lineRefund, openReturn, refundable, returns, shipments, states, stockLabels } from '../shared/sandbox.js';
 import { api, Dialog, ErrorText, Field } from './ui.jsx';
+import { DeliverySummary, DispatchEditor } from './Delivery.jsx';
 import './sandbox.css';
 
 const pesos = n => money(n, 'CLP');
@@ -156,9 +157,10 @@ function ReturnActions({ item, act, row }) {
 function OrderDetails({ row, close, busy, act, error, message, stock, products }) {
   const [form, setForm] = useState(false);
   const [cancel, setCancel] = useState(false);
-  const [tracking, setTracking] = useState('');
-  const next = { WAITING: 'PREPARING', PREPARING: 'SENT', SENT: 'DELIVERED' }[row.shipping];
-  const shipLabel = { PREPARING: 'Preparar pedido', SENT: 'Marcar como enviado', DELIVERED: 'Confirmar entrega' };
+  const [editing, setEditing] = useState(false);
+  const pickup = row.delivery?.method === 'pickup';
+  const next = { WAITING: 'PREPARING', PREPARING: pickup ? 'READY' : 'SENT', READY: 'DELIVERED', SENT: 'DELIVERED' }[row.shipping];
+  const shipLabel = { PREPARING: 'Preparar pedido', READY: 'Listo para retiro', SENT: 'Marcar como enviado', DELIVERED: 'Confirmar entrega' };
   const clear = refundable(row.state) && !row.returns.some(openReturn);
   const canPay = ['PENDING','FAILED','EXPIRED','CANCELLED','ERROR'].includes(row.state);
   const restored = row.returns.reduce((n, r) => n + (r.restock ? r.quantity : 0), 0);
@@ -175,6 +177,7 @@ function OrderDetails({ row, close, busy, act, error, message, stock, products }
           {!!l.id && <small>Disponibles en Sandbox · {Math.max(0, (products.find(p => p.id === l.id)?.stock || 0) - (stock[l.id] || 0))}</small>}</div>
         <span>{pesos(l.price * l.quantity)}</span></div>)}
       {row.code && <div className="su-pair">Cupón {row.code}<span>−{pesos(row.discount)}</span></div>}
+      <DeliverySummary row={row}/>
       <div className="su-pair"><strong>Total</strong><strong>{pesos(row.total)}</strong></div>
       {row.refunded > 0 && <div className="su-pair"><b>Reembolsado</b><b>{pesos(row.refunded)}</b></div>}
       <p>{row.verifiedAt ? 'Verificado el ' + when(row.verifiedAt) : 'Sin verificar'}
@@ -195,11 +198,16 @@ function OrderDetails({ row, close, busy, act, error, message, stock, products }
       <section className="su-stack">
         <h3>Entrega e inventario</h3>
         <p>{row.inventory === 'NONE' ? 'Prueba técnica sin envío.' : shipments[row.shipping] + ' · ' + stockTitle + ' en Sandbox'}</p>
-        {row.tracking && <small>Seguimiento · {row.tracking}</small>}
-        {clear && next && !['CONFLICT','NONE'].includes(row.inventory) && <>
-          {next === 'SENT' && <Field label="Seguimiento (opcional)"><input maxLength={100} value={tracking} onChange={e => setTracking(e.target.value)}/></Field>}
-          <div><button className="button compact secondary" onClick={() => act('ship', { status: next, tracking })}>{shipLabel[next]}</button></div>
+        {!row.dispatch && row.tracking && <small>Seguimiento · {row.tracking}</small>}
+        {!pickup && ['SENT','DELIVERED'].includes(row.shipping) && <>
+          <button className="text-link" onClick={() => setEditing(!editing)}>{editing ? 'Volver' : 'Editar despacho'}</button>
+          {editing && <DispatchEditor row={row} label="Guardar despacho" save={async info => {
+            if (await act('dispatch', info)) setEditing(false);
+          }} />}
         </>}
+        {clear && next && !editing && !['CONFLICT','NONE'].includes(row.inventory) && (next === 'SENT' ?
+          <DispatchEditor row={row} label={shipLabel[next]} save={info => act('ship', { status: next, ...info })} /> :
+          <div><button className="button compact secondary" onClick={() => act('ship', { status: next })}>{shipLabel[next]}</button></div>)}
       </section>
       <section className="su-stack">
         <h3>Devoluciones</h3>

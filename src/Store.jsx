@@ -1,6 +1,8 @@
 import React, { Fragment, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Instagram, Menu, Minus, Plus, Search, ShoppingBag, Trash2 } from 'lucide-react';
 import { categories, money } from '../shared/catalog.js';
+import { deliveryPrice } from '../shared/shipping.js';
+import { DeliveryChoice } from './Delivery.jsx';
 import { api, Brand, Dialog, ErrorText, Field, Star } from './ui.jsx';
 
 const instagram = 'https://www.instagram.com/sultana_isabella/';
@@ -69,7 +71,10 @@ function PaymentResult({ receipt, close, paid }) {
   </Dialog>;
 }
 
-function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, onPayment, onClose, onOrder, backToCatalog }) {
+function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, shipping, onPayment, onClose, onOrder, backToCatalog }) {
+  const [selection, setDestination] = useState({ method: 'home', region: '', commune: '', recipient: '', phone: '', address: '' });
+  const destination = selection.method !== 'home' && !shipping?.[selection.method]
+    ? { ...selection, method: 'home' } : selection;
   const [code, setCode] = useState('');
   const [applied, setApplied] = useState('');
   const [quote, setQuote] = useState(null);
@@ -84,7 +89,12 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, onP
   const pricedCart = JSON.stringify({ items, subtotal });
   const sandboxRequest = useRef(null);
   const discount = quote?.signature === pricedCart ? quote.discount : 0;
-  const canPay = flowEnabled && subtotal > discount;
+  const goods = subtotal - discount;
+  const rate = deliveryPrice(shipping, destination.method, destination.commune, goods);
+  const expectedTotal = goods + (rate?.fee ?? 0);
+  const delivery = !shipping ? undefined : destination.method === 'pickup' ? { method: 'pickup' } : destination;
+  const needsDestination = !!shipping && !rate;
+  const canPay = flowEnabled && expectedTotal > 0;
   const useFlow = canPay && method === 'flow';
   const unavailable = lines.some(({ product, quantity }) => quantity > product.stock);
 
@@ -112,17 +122,17 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, onP
     }
   }
 
-  async function startSandbox() {
+  async function startSandbox(event) {
+    event.preventDefault();
     setBusy(true);
     setError('');
-    const expectedTotal = subtotal - discount;
-    const signature = JSON.stringify({ items, expectedTotal, applied });
+    const signature = JSON.stringify({ items, expectedTotal, applied, delivery });
     if (sandboxRequest.current?.signature !== signature) {
       sandboxRequest.current = { signature, token: crypto.randomUUID() };
     }
     try {
       const result = await api('/admin/sumup/checkouts', {
-        method: 'POST', body: { items, code: applied, expectedTotal, token: sandboxRequest.current.token }
+        method: 'POST', body: { items, code: applied, delivery, expectedTotal, token: sandboxRequest.current.token }
       });
       if (!result.checkoutUrl) throw new Error('Revisa el resultado en Administración → Pagos antes de volver a intentarlo.');
       try {
@@ -133,19 +143,21 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, onP
     } catch (error) {
       if (error.status && error.status < 500) sandboxRequest.current = null;
       setError(error.message);
+      if (error.status === 409) await onOrder(false);
       setBusy(false);
     }
   }
 
   async function submit(event) {
     event.preventDefault();
+    if (shipping && !document.getElementById('delivery-choice').reportValidity()) return;
     setBusy(true);
     setError('');
     try {
       const values = Object.fromEntries(new FormData(event.currentTarget));
       const confirmation = await api('/orders', {
         method: 'POST',
-        body: { ...values, items, code: applied, token: token.current, expectedTotal: subtotal - discount,
+        body: { ...values, items, code: applied, delivery, token: token.current, expectedTotal,
           paymentMethod: useFlow ? 'flow' : 'manual' }
       });
       if (confirmation.receipt) {
@@ -214,24 +226,32 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, onP
         </form>
         {applied && <div className="applied"><span><Check size={15} /> {applied} aplicado</span><button onClick={() => { setApplied(''); setQuote(null); setCode(''); }}>Quitar</button></div>}
       </fieldset>}
+      {shipping && <form id="delivery-choice" onSubmit={sumupSandbox ? startSandbox : e => e.preventDefault()}>
+        <fieldset className="cart-contents" disabled={busy}>
+          <DeliveryChoice config={shipping} value={destination} setValue={setDestination} rate={rate}
+            goods={goods} contact={sumupSandbox || checkout} sandbox={sumupSandbox} />
+        </fieldset>
+      </form>}
       <ErrorText>{error}</ErrorText>
       <div className="cart-total">
         <div><span>Subtotal</span><span>{money(subtotal, currency)}</span></div>
         {discount > 0 && <div><span>Descuento</span><span>−{money(discount, currency)}</span></div>}
-        <div className="total-line"><strong>Total ({currency})</strong><strong>{money(subtotal - discount, currency)}</strong></div>
+        {shipping && <div aria-live="polite"><span>{rate?.method === 'pickup' ? 'Retiro' : 'Despacho'}</span>
+          <span>{!rate ? 'Por calcular' : rate.method === 'collect' ? 'Por pagar al recibir' : rate.fee ? money(rate.fee, currency) : 'Gratis'}</span></div>}
+        <div className="total-line"><strong>{needsDestination ? 'Productos' : 'Total'} ({currency})</strong><strong>{money(expectedTotal, currency)}</strong></div>
         {preview && sumupSandbox ? <>
           <p className="preview-note"><strong>SumUp Sandbox · Solo administración</strong><br />
             Usa una tarjeta de prueba. La reserva de stock se simula sin cobros reales.</p>
-          <button className="button" disabled={busy || unavailable || subtotal <= discount} onClick={startSandbox}>
+          <button className="button" form="delivery-choice" disabled={busy || unavailable || needsDestination || expectedTotal <= 0}>
             {busy ? 'Abriendo SumUp…' : 'Probar con SumUp'} <ArrowRight size={17} />
           </button>
         </> : preview ? <>
           <p className="preview-note">Estos precios son de muestra. Pronto podrás hacer tu pedido.</p>
           <button className="button" onClick={backToCatalog}>Seguir explorando <ArrowRight size={17} /></button>
         </> : checkout ? <>
-          <button className="button" form="checkout-form" disabled={busy || unavailable}>{busy ? 'Registrando…' : useFlow ? 'Pagar con Flow' : 'Confirmar pedido'} <ArrowRight size={17} /></button>
+          <button className="button" form="checkout-form" disabled={busy || unavailable || needsDestination}>{busy ? 'Registrando…' : useFlow ? 'Pagar con Flow' : 'Confirmar pedido'} <ArrowRight size={17} /></button>
           <button className="text-link return-link" onClick={() => { setCheckout(false); setError(''); }} disabled={busy}>Volver a la bolsa</button>
-        </> : <button className="button" disabled={busy || unavailable} onClick={() => { setError(''); setCheckout(true); }}>Continuar al pedido <ArrowRight size={17} /></button>}
+        </> : <button className="button" disabled={busy || unavailable || needsDestination} onClick={() => { setError(''); setCheckout(true); }}>Continuar al pedido <ArrowRight size={17} /></button>}
       </div>
     </>}
   </Dialog>;
@@ -375,7 +395,7 @@ export default function Store() {
       refresh();
     }} />}
     {panel === 'cart' && <Cart lines={lines} change={change} currency={catalog.currency} flowEnabled={catalog.flowEnabled} preview={catalog.preview}
-      sumupSandbox={catalog.sumupSandbox}
+      sumupSandbox={catalog.sumupSandbox} shipping={catalog.shipping}
       onPayment={key => { setPanel(null); setReceipt(key); }}
       onClose={() => setPanel(null)}
       backToCatalog={() => { setPanel(null); goToCollection(); }}

@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { db, transaction } from './db.js';
 import { quote, reject } from './commerce.js';
+import { sameDelivery, unpackDelivery } from './shipping.js';
 
 import {
   admin, canReserve, changePayment, decideReturn, details, log, markSending, now, read,
-  recordSubmission, requestReturn, ship, total, uuid
+  recordSubmission, requestReturn, ship, editDispatch, total, uuid
 } from './sandbox-ledger.js';
 export { sandboxOrders } from './sandbox-ledger.js';
 
@@ -57,7 +58,7 @@ async function verifyMerchant() {
 function verifyCheckout(row, result) {
   if (row.merchant !== merchant || result.merchant_code !== merchant ||
       result.checkout_reference !== row.reference || result.currency !== 'CLP' ||
-      Number(result.amount) !== (row.subtotal - row.discount) / 100 ||
+      Number(result.amount) !== total(row) / 100 ||
       !uuid.test(result.id) || (row.checkout_id && row.checkout_id !== result.id) ||
       !states.includes(result.status)) {
     throw new SumUpError('El pago informado por SumUp no coincide con el pedido de prueba.');
@@ -98,7 +99,7 @@ function reserve(body, parent) {
   const priced = scenario ? {
     subtotal: 1100, discount: 0, total: 1100, code: null,
     lines: [{ id: 0, name: 'Prueba de autenticación', sku: 'TEST', quantity: 1, price: 1100 }]
-  } : quote(body);
+  } : quote(body, true);
   if (priced.total <= 0 || !Number.isSafeInteger(priced.total / 100) || priced.total !== body.expectedTotal) {
     reject('Revisa el total de la bolsa antes de iniciar la prueba.', 409);
   }
@@ -109,6 +110,8 @@ function reserve(body, parent) {
     db.prepare(`INSERT INTO sumup_sandbox_orders (reference,request_id,merchant,lines,subtotal,discount,coupon,created)
       VALUES (?,?,?,?,?,?,?,?)`).run(ref, body.token, merchant, JSON.stringify(priced.lines),
       priced.subtotal, priced.discount, priced.code, now());
+    if (priced.delivery) db.prepare('UPDATE sumup_sandbox_orders SET delivery=?, shipping_fee=? WHERE reference=?')
+      .run(JSON.stringify(priced.delivery), priced.delivery.fee, ref);
     db.prepare('INSERT INTO sumup_operations(reference,parent,inventory,deadline,next_check) VALUES (?,?,?,?,?)')
       .run(ref, parent, scenario ? 'NONE' : 'RESERVED', deadline, Date.now() + 60000);
     log(ref, 'Pedido', (parent ? 'Reintento de ' + parent : 'Prueba iniciada') +
@@ -125,7 +128,7 @@ export async function createSandboxOrder(body, parent = null) {
     const old = read(existing.reference);
     const prior = details(old);
     if (old.state === 'CREATING' || old.state === 'UNKNOWN') reject('La prueba sigue en curso. Revísala en Pagos.', 409);
-    if (prior.total !== body.expectedTotal || prior.code !== (body.code || null) ||
+    if (prior.total !== body.expectedTotal || prior.code !== (body.code || null) || !sameDelivery(old, body.delivery) ||
       (body.testDecline === true ? old.inventory !== 'NONE' :
         !Array.isArray(body.items) || body.items.length !== prior.lines.length ||
         prior.lines.some(({ id, quantity }, i) => id !== body.items[i]?.id || quantity !== body.items[i]?.quantity))) {
@@ -329,9 +332,13 @@ async function retry(ref, body) {
     }
     reject('Espera a que SumUp confirme el vencimiento o cancela la solicitud antes de reintentar.', 409);
   }
+  if (!row.delivery && row.inventory !== 'NONE') {
+    reject('Este pedido es anterior a las tarifas de despacho. Inicia una compra nueva y elige la entrega en la bolsa.', 409);
+  }
   const next = await createSandboxOrder({
     items: JSON.parse(row.lines).map(({ id, quantity }) => ({ id, quantity })),
-    code: row.coupon, token: body.token, expectedTotal: total(row), testDecline: row.inventory === 'NONE'
+    code: row.coupon, token: body.token, expectedTotal: total(row), testDecline: row.inventory === 'NONE',
+    delivery: unpackDelivery(row).delivery
   }, ref);
   log(ref, 'Reintento', 'Nueva referencia ' + next.reference, admin);
   return next;
@@ -342,6 +349,7 @@ export function sandboxAction(ref, body) {
   read(ref);
   return locked(ref, async () => {
     if (['deny','receive','approve'].includes(body.action)) return decideReturn(ref, body);
+    if (body.action === 'dispatch') return editDispatch(ref, body);
     await check(ref, admin);
     switch (body.action) {
       case 'retry': return retry(ref, body);

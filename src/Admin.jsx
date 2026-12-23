@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Box, ClipboardList, CreditCard, Activity, Undo2, ExternalLink, LogOut, Pencil, Search, ShoppingBag, Tag, Ticket, Trash2 } from 'lucide-react';
+import { ArrowLeft, Box, ClipboardList, CreditCard, Activity, Undo2, ExternalLink, LogOut, Pencil, Search, ShoppingBag, Tag, Ticket, Trash2, Truck } from 'lucide-react';
+import { deliveryTotal } from '../shared/shipping.js';
 import { categories, money } from '../shared/catalog.js';
 import { AddButton, ConfirmDelete, Editor, OrderDetail } from './AdminForms.jsx';
 import { api, Brand, ErrorText, Field } from './ui.jsx';
 
 const SandboxPanel = React.lazy(() => import('./SandboxPanel.jsx'));
+const ShippingAdmin = React.lazy(() => import('./ShippingAdmin.jsx'));
 
 const sections = [
   { id: 'products', title: 'Productos', description: 'Administra las piezas de tu colección.', icon: ShoppingBag },
@@ -12,6 +14,7 @@ const sections = [
   { id: 'offers', title: 'Ofertas', description: 'Define precios especiales y programa su vigencia.', icon: Tag },
   { id: 'coupons', title: 'Códigos promocionales', description: 'Crea descuentos para aplicar en la bolsa.', icon: Ticket },
   { id: 'orders', title: 'Pedidos', description: 'Consulta los pedidos recibidos y actualiza su estado.', icon: ClipboardList },
+  { id: 'despachos', title: 'Despachos', description: 'Define cuánto cobrar por enviar cada pedido.', icon: Truck },
   { id: 'pagos', title: 'Pagos', description: 'Consulta los cobros de prueba y recupera pagos pendientes.', icon: CreditCard, sandbox: true },
   { id: 'devoluciones', title: 'Devoluciones', description: 'Gestiona solicitudes, recepción de piezas y reembolsos.', icon: Undo2, sandbox: true },
   { id: 'monitoreo', title: 'Monitoreo', description: 'Revisa los avisos, las verificaciones y los errores de SumUp.', icon: Activity, sandbox: true }
@@ -100,7 +103,7 @@ function OrderTable({ rows, select }) {
     <Table headers={['Pedido', 'Cliente', 'Fecha', 'Total', 'Estado', 'Acciones']} empty="Aún no hay pedidos.">
       {rows.map(row => <tr key={row.id}>
         <td><strong>{row.reference}</strong>{row.payment_state && <small>Flow · {row.payment_state}</small>}</td><td>{row.name}</td><td>{dateOnly(row.created)}</td>
-        <td>{money(row.subtotal - row.discount, row.currency)}</td>
+        <td>{money(deliveryTotal(row), row.currency)}</td>
         <td><Badge tone={row.status === 'Cancelado' ? 'red' : row.status === 'Pendiente' ? 'amber' : 'green'}>{row.status}</Badge></td>
         <td><button className="button secondary compact" onClick={() => select(row)}>Ver pedido</button></td>
       </tr>)}
@@ -212,7 +215,7 @@ export default function Admin() {
     <aside className="admin-sidebar">
       <a className="admin-brand" href="/" aria-label="Sultana Isabella, tienda"><Brand stacked /></a>
       <nav aria-label="Administración">
-        {sections.filter(s => !s.sandbox || data?.sumupSandbox).map(({ id, title, icon: Icon }) => <button key={id} aria-current={active === id ? 'page' : undefined} onClick={() => { setActive(id); setNotice(''); history.replaceState(null, '', '/admin?seccion=' + (id === 'orders' ? 'pedidos' : id)); }}><Icon /> {title}</button>)}
+        {sections.filter(s => s.id === 'despachos' ? data?.shipping : !s.sandbox || data?.sumupSandbox).map(({ id, title, icon: Icon }) => <button key={id} aria-current={active === id ? 'page' : undefined} onClick={() => { setActive(id); setNotice(''); history.replaceState(null, '', '/admin?seccion=' + (id === 'orders' ? 'pedidos' : id)); }}><Icon /> {title}</button>)}
       </nav>
       <div className="admin-side-bottom">
         <a href="/"><ExternalLink /> Ver tienda</a><button onClick={signOut}><LogOut /> Cerrar sesión</button>
@@ -236,6 +239,10 @@ export default function Admin() {
           <ProductTable key={active} data={data} inventory={active === 'stock'} edit={edit} remove={remove} />
         </>}
         {['offers', 'coupons'].includes(active) && <PromotionTable resource={active} data={data} edit={edit} remove={remove} />}
+        {active === 'despachos' && (data.shipping ?
+          <React.Suspense fallback={<p role="status">Cargando tarifas…</p>}>
+            <ShippingAdmin initial={data.shipping} reload={reload} notify={setNotice} />
+          </React.Suspense> : <p>Los despachos desde Colina requieren precios en CLP.</p>)}
         {(active === 'orders' || section.sandbox) && data.sumupSandbox &&
           <React.Suspense fallback={<p role="status">Cargando pruebas…</p>}>
             <SandboxPanel key={active} data={data} reload={reload} notify={setNotice} section={active} />

@@ -2,6 +2,7 @@ import { db, transaction } from './db.js';
 import { integer, reject, text } from './commerce.js';
 import { lineRefund, openReturn, refundable, shipments, states } from '../shared/sandbox.js';
 import { money } from '../shared/catalog.js';
+import { dispatchInfo, unpackDelivery } from './shipping.js';
 
 // Las tablas de prueba no escriben en orders, products ni coupons.
 db.exec(`
@@ -39,7 +40,7 @@ export function read(ref) {
   if (!row) reject('No se encontró la compra de prueba.', 404);
   return row;
 }
-export const total = row => row.subtotal - row.discount;
+export const total = row => row.subtotal - row.discount + row.shipping_fee;
 const requests = ref => db.prepare('SELECT * FROM sumup_returns WHERE reference=? ORDER BY rowid DESC').all(ref);
 
 export function log(ref, kind, message, actor = 'Sistema', preview = false) {
@@ -60,7 +61,7 @@ export function history(ref, before = Number.MAX_SAFE_INTEGER) {
 export function details(row, withLink = false) {
   const items = requests(row.reference);
   return {
-    reference: row.reference, lines: JSON.parse(row.lines), code: row.coupon,
+    reference: row.reference, lines: JSON.parse(row.lines), code: row.coupon, ...unpackDelivery(row),
     subtotal: row.subtotal, discount: row.discount, total: total(row),
     state: row.state, created: row.created, verifiedAt: row.verified_at,
     notifiedAt: row.notified_at, transactionCode: row.transaction_code,
@@ -109,7 +110,7 @@ export function changePayment(ref, state, actor, payment = {}) {
   const refunded = payment.refunded ?? row.refunded;
   const sale = ['PAID','PARTIAL','REFUND_PENDING','REVIEW','DISPUTED','REFUNDED','REVERSED'].includes(state);
   const ended = ['REFUNDED','REVERSED','CANCELLED','EXPIRED','ERROR'].includes(state);
-  const unshipped = ['WAITING','PREPARING'].includes(row.shipping);
+  const unshipped = ['WAITING','PREPARING','READY'].includes(row.shipping);
   const release = (ended && unshipped) || state === 'FAILED';
   let inventory = row.inventory;
   if (!['LEGACY','NONE'].includes(inventory)) {
@@ -156,15 +157,36 @@ export function changePayment(ref, state, actor, payment = {}) {
   }[inventory]);
 }
 
+function saveDispatch(ref, body) {
+  const info = dispatchInfo(body);
+  db.prepare('UPDATE sumup_sandbox_orders SET dispatch=? WHERE reference=?').run(JSON.stringify(info), ref);
+  db.prepare('UPDATE sumup_operations SET tracking=? WHERE reference=?').run(info.tracking, ref);
+  log(ref, 'Envío', [info.carrier, info.tracking, info.cost == null ? '' : 'Costo real ' + money(info.cost * 100, 'CLP')].filter(Boolean).join(' · '), admin);
+  return info;
+}
+
+export function editDispatch(ref, body) {
+  return transaction(() => {
+    const row = read(ref);
+    if (!['SENT','DELIVERED'].includes(row.shipping) || unpackDelivery(row).delivery?.method === 'pickup') {
+      reject('Este pedido no tiene un envío registrado.', 409);
+    }
+    saveDispatch(ref, body);
+    return details(read(ref));
+  });
+}
+
 export function ship(ref, body) {
   return transaction(() => {
     const row = read(ref);
     if (!refundable(row.state) || ['CONFLICT','NONE'].includes(row.inventory) || requests(ref).some(openReturn)) {
       reject('Verifica el pago, el inventario y las devoluciones pendientes antes de despachar.', 409);
     }
-    const next = { WAITING: 'PREPARING', PREPARING: 'SENT', SENT: 'DELIVERED' }[row.shipping];
+    const { delivery } = unpackDelivery(row);
+    const pickup = delivery?.method === 'pickup';
+    const next = { WAITING: 'PREPARING', PREPARING: pickup ? 'READY' : 'SENT', READY: 'DELIVERED', SENT: 'DELIVERED' }[row.shipping];
     if (!next || body.status !== next) reject('El estado de envío cambió.', 409);
-    const tracking = next === 'SENT' ? text(body.tracking, 'Seguimiento', 100, false) : row.tracking;
+    const tracking = next === 'SENT' ? saveDispatch(ref, body).tracking : row.tracking;
     db.prepare('UPDATE sumup_operations SET shipping=?,tracking=? WHERE reference=?').run(next, tracking, ref);
     log(ref, 'Envío', shipments[next] + (tracking ? ' · ' + tracking : ''), admin, true);
     return details(read(ref));
