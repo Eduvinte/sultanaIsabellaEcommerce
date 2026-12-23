@@ -67,7 +67,8 @@ function ProductTable({ data, inventory, edit, remove }) {
         <td><div className="product-cell"><img src={row.image} alt="" /><div><strong>{row.name}</strong><small>SKU: {row.sku}</small></div></div></td>
         <td>{row.category}</td>
         {!inventory && <td>{money(row.price, data.currency)}</td>}
-        <td>{row.stock}</td>
+        <td>{row.stock}{inventory && data.sumupSandbox &&
+          <small className="stock-sandbox">Sandbox · {Math.max(0, row.stock - (data.sandboxStock[row.id] || 0))} disponibles</small>}</td>
         <td>{inventory || (row.published && row.stock < 5) ? <StockStatus stock={row.stock} /> : row.published ? <Badge tone="green">Publicado</Badge> : <Badge>Borrador</Badge>}</td>
         <td>{inventory ? <button className="button secondary compact" onClick={() => edit(row)}>Ajustar</button> : <Actions row={row} edit={edit} remove={remove} />}</td>
       </tr>)}

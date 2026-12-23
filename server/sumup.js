@@ -97,7 +97,7 @@ function reserve(body, parent) {
   const scenario = body.testDecline === true;
   const priced = scenario ? {
     subtotal: 1100, discount: 0, total: 1100, code: null,
-    lines: [{ id: 0, name: 'Prueba de rechazo', sku: 'TEST', quantity: 1, price: 1100 }]
+    lines: [{ id: 0, name: 'Prueba de autenticación', sku: 'TEST', quantity: 1, price: 1100 }]
   } : quote(body);
   if (priced.total <= 0 || !Number.isSafeInteger(priced.total / 100) || priced.total !== body.expectedTotal) {
     reject('Revisa el total de la bolsa antes de iniciar la prueba.', 409);

@@ -145,7 +145,7 @@ export function changePayment(ref, state, actor, payment = {}) {
     inventory=?,shipping=?,last_error=NULL,next_check=?,attempts=? WHERE reference=?`)
     .run(payment.id ?? null, refunded, payment.min ?? null, payment.max ?? null, inventory, shipping, next, attempts, ref);
   db.prepare(`UPDATE sumup_sandbox_orders SET state=?, verified_at=?, transaction_code=COALESCE(?,transaction_code)
-    WHERE reference=?`).run(state, now(), payment.code ?? null, ref);
+    WHERE reference=?`).run(state, ['UNKNOWN','ERROR'].includes(state) ? null : now(), payment.code ?? null, ref);
   if (row.state !== state || refunded !== row.refunded) {
     const amount = refunded ? ' · Reembolsado ' + money(refunded, 'CLP') : ' · Total ' + money(total(row), 'CLP');
     log(ref, 'Pago', states[state] + amount, actor, true);
@@ -159,7 +159,7 @@ export function changePayment(ref, state, actor, payment = {}) {
 export function ship(ref, body) {
   return transaction(() => {
     const row = read(ref);
-    if (!refundable(row.state) || row.inventory === 'CONFLICT' || requests(ref).some(openReturn)) {
+    if (!refundable(row.state) || ['CONFLICT','NONE'].includes(row.inventory) || requests(ref).some(openReturn)) {
       reject('Verifica el pago, el inventario y las devoluciones pendientes antes de despachar.', 409);
     }
     const next = { WAITING: 'PREPARING', PREPARING: 'SENT', SENT: 'DELIVERED' }[row.shipping];

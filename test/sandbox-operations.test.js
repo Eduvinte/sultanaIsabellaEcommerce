@@ -214,3 +214,49 @@ test('el redondeo del descuento por unidad conserva el total en pesos', () => {
   const amounts = [0,1,2].map(i => lineRefund(order,1,i,1)).concat(lineRefund(order,2,0,1));
   assert.equal(amounts.reduce((a,b)=>a+b), 3100);
 });
+
+test('el escenario técnico respeta el resultado real y no genera reservas ni despachos', async t => {
+  const api = provider(t);
+  const { reference } = await createSandboxOrder({ testDecline: true, token: randomUUID(), expectedTotal: 1100 });
+  assert.equal(api.co.amount, 11);
+  api.co.status = 'FAILED';
+  assert.equal((await refreshSandboxOrder(reference)).state, 'FAILED');
+  assert.equal((await action(reference, 'retry')).checkoutUrl, api.co.hosted_checkout_url);
+  api.pay();
+  assert.equal((await refreshSandboxOrder(reference)).state, 'PAID');
+  await assert.rejects(action(reference, 'ship', { status: 'PREPARING' }));
+  assert.equal(allocations().stock.size, 0);
+});
+
+test('un error definitivo del proveedor no confirma un reembolso ni repone la pieza sin enviar', async t => {
+  const api = provider(t);
+  const ref = await start();
+  api.pay();
+  const id = randomUUID();
+  await request(ref, id, 134100, { product: 2, quantity: 1 });
+  await action(ref, 'approve', { id });
+  api.reject = true;
+  await assert.rejects(action(ref, 'refund', { id }));
+  assert.equal(view(ref).returns[0].status, 'FAILED');
+  assert.equal(view(ref).refunded, 0);
+  assert.equal(allocations().stock.get(2), 2);
+  api.reject = false;
+  const retry = randomUUID();
+  await request(ref, retry, 134100, { product: 2, quantity: 1 });
+  await action(ref, 'approve', { id: retry });
+  await action(ref, 'refund', { id: retry });
+  assert.equal(view(ref).returns[0].status, 'CONFIRMED');
+  assert.equal(allocations().stock.get(2), 1);
+});
+
+test('las reservas de Sandbox respetan la disponibilidad y se recuperan al cancelar', async t => {
+  const api = provider(t);
+  const full = () => createSandboxOrder({
+    items: [{ id: 3, quantity: 4 }], expectedTotal: 636000, token: randomUUID()
+  });
+  const order = await full();
+  await assert.rejects(full(), { status: 409 });
+  assert.equal(api.payments.length, 1);
+  await action(order.reference, 'cancel');
+  assert.equal((await full()).inventory, 'RESERVED');
+});

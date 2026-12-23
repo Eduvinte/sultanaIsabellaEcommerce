@@ -161,6 +161,10 @@ function OrderDetails({ row, close, busy, act, error, message, stock, products }
   const shipLabel = { PREPARING: 'Preparar pedido', SENT: 'Marcar como enviado', DELIVERED: 'Confirmar entrega' };
   const clear = refundable(row.state) && !row.returns.some(openReturn);
   const canPay = ['PENDING','FAILED','EXPIRED','CANCELLED','ERROR'].includes(row.state);
+  const restored = row.returns.reduce((n, r) => n + (r.restock ? r.quantity : 0), 0);
+  const stockTitle = restored && row.inventory === 'SOLD'
+    ? (restored === row.lines.reduce((n, l) => n + l.quantity, 0) ? 'Inventario repuesto' : 'Reposición parcial')
+    : stockLabels[row.inventory];
   return <Dialog title="Detalle de prueba" onClose={close}>
     <fieldset disabled={busy} className="su-stack su-detail">
       <div className="su-pair"><strong>{row.reference}</strong><Status value={row.state}/></div>
@@ -176,6 +180,9 @@ function OrderDetails({ row, close, busy, act, error, message, stock, products }
       <p>{row.verifiedAt ? 'Verificado el ' + when(row.verifiedAt) : 'Sin verificar'}
         {row.notifiedAt && ' · Aviso recibido el ' + when(row.notifiedAt)}</p>
       {row.deadline && row.state === 'PENDING' && <p>Vence el {when(row.deadline)}.</p>}
+      {row.state === 'FAILED' && <p>SumUp rechazó el último intento. Puedes volver a abrir el pago o cancelar la solicitud.</p>}
+      {row.state === 'EXPIRED' && <p>El enlace venció. Al reintentar se verificará el precio y el stock de prueba.</p>}
+      {row.state === 'UNKNOWN' && <p>Se perdió la respuesta de creación. Verifica esta referencia antes de volver a comprar.</p>}
       <div className="su-actions">
         {!['EXPIRED','CANCELLED','ERROR'].includes(row.state) &&
           <button className="button secondary compact" onClick={() => act('refresh')}><RefreshCw size={14}/> Verificar</button>}
@@ -187,9 +194,9 @@ function OrderDetails({ row, close, busy, act, error, message, stock, products }
       {row.state === 'DISPUTED' && <p>Contracargo informado por SumUp. El despacho y los reembolsos están bloqueados mientras se revisa.</p>}
       <section className="su-stack">
         <h3>Entrega e inventario</h3>
-        <p>{shipments[row.shipping]} · {stockLabels[row.inventory]} en Sandbox</p>
+        <p>{row.inventory === 'NONE' ? 'Prueba técnica sin envío.' : shipments[row.shipping] + ' · ' + stockTitle + ' en Sandbox'}</p>
         {row.tracking && <small>Seguimiento · {row.tracking}</small>}
-        {clear && next && row.inventory !== 'CONFLICT' && <>
+        {clear && next && !['CONFLICT','NONE'].includes(row.inventory) && <>
           {next === 'SENT' && <Field label="Seguimiento (opcional)"><input maxLength={100} value={tracking} onChange={e => setTracking(e.target.value)}/></Field>}
           <div><button className="button compact secondary" onClick={() => act('ship', { status: next, tracking })}>{shipLabel[next]}</button></div>
         </>}
@@ -199,7 +206,9 @@ function OrderDetails({ row, close, busy, act, error, message, stock, products }
         {clear && (row.maxRefund ? <p>{row.minRefund === row.maxRefund ?
           'SumUp admite solo ' + pesos(row.maxRefund) + ' para esta transacción.' :
           'SumUp admite desde ' + pesos(row.minRefund) + ' hasta ' + pesos(row.maxRefund) + '.'}</p>
-          : <p>Verifica el pago para consultar la disponibilidad de reembolsos en SumUp.</p>)}
+          : <p>{row.verifiedAt && row.transactionCode && row.minRefund ?
+            'SumUp no habilitó un monto reembolsable para esta operación.' :
+            'Verifica el pago para consultar la disponibilidad de reembolsos en SumUp.'}</p>)}
         {clear && row.maxRefund > 0 && (form ? <ReturnForm row={row} act={act} close={() => setForm(false)} /> :
           <div><button className="button compact secondary" onClick={() => setForm(true)}>Solicitar devolución</button></div>)}
         {!row.returns.length && !clear && <p>Sin solicitudes registradas.</p>}
@@ -227,6 +236,7 @@ function completeCart(row) {
 
 export default function SandboxPanel({ data, section, reload, notify }) {
   const [selected, setSelected] = useState('');
+  const [decline, setDecline] = useState(false);
   const [filter, setFilter] = useState('');
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
@@ -293,11 +303,23 @@ export default function SandboxPanel({ data, section, reload, notify }) {
     <header>
       <div><h2>SumUp Sandbox</h2><p>Solo pruebas · Sin cobros reales ni cambios en el inventario de la tienda.</p></div>
       <div className="su-actions">
-        {section === 'pagos' && <button className="button compact secondary" disabled={busy} onClick={() => act('decline')}>Probar rechazo · $11</button>}
+        {section === 'pagos' && <button className="button compact secondary" disabled={busy} onClick={() => { setError(''); setDecline(true); }}>Probar rechazo</button>}
         {!monitoring && <a href="/" className="button compact">Probar compra <ShoppingBag size={15} /></a>}
       </div>
     </header>
-    {!detail && <ErrorText>{error}</ErrorText>}
+    {decline && <Dialog title="Simular pago rechazado" onClose={() => { if (!busy) setDecline(false); }}>
+      <div className="su-stack">
+        <p>Se abrirá una prueba de $11 CLP sin reserva de inventario. El importe por sí solo no garantiza el rechazo.</p>
+        <p>Comprueba que SumUp muestre «Modo de prueba» y utiliza la <a className="text-link" href="https://developer.sumup.com/online-payments/testing/" target="_blank" rel="noreferrer">tarjeta ficticia de fallo de autenticación</a>.</p>
+        <div className="su-return"><strong>Visa · 4012 0010 3746 1114</strong>
+          <span>Prueba Sultana · 12/30 · CVV 123</span>
+        </div>
+        <p>Después vuelve a Pagos y abre el detalle para verificar o reintentar.</p>
+        <ErrorText>{error}</ErrorText>
+        <button className="button" disabled={busy} onClick={() => act('decline')}>{busy ? 'Abriendo…' : 'Abrir SumUp Sandbox'}</button>
+      </div>
+    </Dialog>}
+    {!detail && !decline && <ErrorText>{error}</ErrorText>}
     {monitoring ? <>
       {issues.length > 0 && <div className="su-issues">
         <strong><CircleAlert size={16}/> Requieren revisión</strong>
