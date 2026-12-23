@@ -220,19 +220,6 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--jade); }
 .sandbox-panel header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 12px 20px; }
 .sandbox-panel h2 { font: 500 24px var(--serif); margin: 0 0 5px; }
 .sandbox-panel p { margin: 0; color: var(--muted); font-size: 14px; }
-.sandbox-panel td { white-space: normal; overflow-wrap: anywhere; }
-.sandbox-panel td small { display: block; margin-top: 5px; color: var(--muted); font-size: 13px; }
-.sandbox-panel td:first-child { max-width: 32ch; }
-.sandbox-panel .badge { white-space: nowrap; }
-@media (max-width: 960px) {
-  .sandbox-panel thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .sandbox-panel table, .sandbox-panel tbody { display: block; }
-  .sandbox-panel tr { display: grid; grid-template-columns: 1fr auto; gap: 14px 8px; align-items: center; padding: 16px 10px; border-top: 1px solid var(--line); }
-  .sandbox-panel td { padding: 0; border: 0; }
-  .sandbox-panel td:nth-child(even) { text-align: right; }
-  .sandbox-panel td:nth-child(4) { font-size: 13px; color: var(--muted); }
-  .sandbox-panel .table-empty { grid-column: 1 / -1; }
-}
 .table-toolbar { display: flex; gap: 16px; padding: 15px 12px 22px; }
 .table-toolbar > * { max-width: 42%; }
 .table-toolbar > select { width: 32%; }

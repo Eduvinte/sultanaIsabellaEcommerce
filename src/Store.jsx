@@ -124,14 +124,14 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, onP
       const result = await api('/admin/sumup/checkouts', {
         method: 'POST', body: { items, code: applied, expectedTotal, token: sandboxRequest.current.token }
       });
-      if (!result.checkoutUrl) throw new Error('Esta prueba ya terminó. Revisa el resultado en Pedidos.');
+      if (!result.checkoutUrl) throw new Error('Revisa el resultado en Administración → Pagos antes de volver a intentarlo.');
       try {
         const cart = Object.fromEntries(items.map(({ id, quantity }) => [id, quantity]));
         sessionStorage.setItem('sultana-sumup', JSON.stringify({ reference: result.reference, cart }));
       } catch {}
       window.location.assign(result.checkoutUrl);
     } catch (error) {
-      if (error.name !== 'TypeError') sandboxRequest.current = null;
+      if (error.status && error.status < 500) sandboxRequest.current = null;
       setError(error.message);
       setBusy(false);
     }
@@ -221,7 +221,7 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, onP
         <div className="total-line"><strong>Total ({currency})</strong><strong>{money(subtotal - discount, currency)}</strong></div>
         {preview && sumupSandbox ? <>
           <p className="preview-note"><strong>SumUp Sandbox · Solo administración</strong><br />
-            Usa una tarjeta de prueba. Esta compra no genera cobros ni descuenta inventario.</p>
+            Usa una tarjeta de prueba. La reserva de stock se simula sin cobros reales.</p>
           <button className="button" disabled={busy || unavailable || subtotal <= discount} onClick={startSandbox}>
             {busy ? 'Abriendo SumUp…' : 'Probar con SumUp'} <ArrowRight size={17} />
           </button>

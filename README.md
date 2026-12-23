@@ -67,7 +67,16 @@ Esta integración solo admite Sandbox. En las variables privadas del servicio co
 2. Agrega una pieza, aplica un cupón si corresponde y elige **Probar con SumUp**. Usa únicamente una [tarjeta ficticia de SumUp](https://developer.sumup.com/online-payments/testing/) en la [página de pago alojada por SumUp](https://developer.sumup.com/online-payments/checkouts/hosted-checkout/).
 3. Vuelve al panel desde la página de pago. El servidor verifica la referencia, el identificador, la moneda, el importe y el comercio mediante la API. La ruta pública `/api/sumup/webhook` recibe [avisos de SumUp](https://developer.sumup.com/online-payments/webhooks/) y consulta esa misma API. Si un pago queda pendiente, pulsa **Verificar**.
 
-El panel muestra las últimas 20 pruebas de la tabla `sumup_sandbox_orders`. Las pruebas no generan ventas, reservas de stock ni usos de cupones. Para ocultar la función, establece `SUMUP_SANDBOX_ENABLED=0`. La integración también se deshabilita al salir de la vista previa.
+### Operación de Sandbox
+
+- **Pedidos** separa la preparación, el envío, el seguimiento y la entrega del estado del cobro. Una compra pendiente reserva existencias y usos de cupón únicamente en la simulación. Las pruebas anteriores a esta versión conservan su historial sin alterar la disponibilidad. Los productos y cupones reales permanecen intactos.
+- **Pagos** permite buscar, verificar, continuar, cancelar o reintentar una compra. Un enlace vigente se reutiliza. Un nuevo intento tras un vencimiento o cancelación vuelve a cotizar la bolsa y queda vinculado a la referencia anterior. El botón de rechazo crea una prueba de $11 CLP según la [guía de pruebas de SumUp](https://developer.sumup.com/online-payments/testing/).
+- **Devoluciones** requiere una solicitud con motivo, aprobación y confirmación separada del envío a SumUp. Una devolución por pieza enviada requiere confirmar la recepción. Marca la reposición solo si se puede volver a vender. Para reembolsar sin devolución física usa el saldo o un monto específico. El servidor prorratea el descuento, comprueba el saldo y respeta los límites que comunica SumUp para la transacción. Un [reembolso](https://developer.sumup.com/api/transactions/refund/) solo se confirma con los movimientos del proveedor. Un pago revertido o con contracargo bloquea nuevos reembolsos y despachos.
+- **Monitoreo** registra verificaciones, errores, avisos, transiciones y quién actuó. El filtro Correo muestra las confirmaciones simuladas. No se envían mensajes externos ni se almacenan datos de tarjeta.
+
+El servidor revisa hasta 15 operaciones vencidas por ciclo de un minuto. Consulta las pendientes cada minuto, los rechazos cada cinco minutos y las ventas confirmadas cada seis horas. Después del primer cobro consulta la transacción directamente para reconocer devoluciones externas y contracargos. Si una respuesta de creación se pierde, intenta recuperar el pago por referencia. Si se interrumpe un reembolso, conserva el bloqueo de envío y vuelve a consultar el movimiento. Si persiste «Por confirmar», revisa el historial en SumUp antes de cualquier otra acción. No repitas el reembolso por otra vía sin comprobar el resultado.
+
+Los datos se conservan en las tablas `sumup_*` del mismo volumen SQLite. Para ocultar la función y detener la conciliación establece `SUMUP_SANDBOX_ENABLED=0`. La integración también se deshabilita al salir de la vista previa. El servicio no incluye cobros de producción con SumUp.
 
 ## Configuración
 

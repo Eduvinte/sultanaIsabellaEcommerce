@@ -1,0 +1,41 @@
+.su-actions, .su-toolbar, .su-pair, .su-issues strong { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.su-pair { justify-content: space-between; }
+.su-toolbar { padding: 6px 12px 16px; }
+.su-toolbar .table-search { flex: 1 1 235px; }
+.su-toolbar select { flex: 0 1 205px; }
+.su-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(90px, .9fr) minmax(140px, 1.1fr) 1fr; align-items: center; gap: 16px; width: 100%; padding: 18px 14px; border-top: 1px solid var(--line); text-align: left; font-size: 15px; overflow-wrap: anywhere; }
+.su-row:hover, .su-row:focus-visible { background: var(--tint); }
+.su-row small, .su-detail small, .su-event small { display: block; margin-top: 5px; color: var(--muted); font-size: 13px; }
+.su-row > span:last-child { text-align: right; }
+.su-row > span:last-child small { color: var(--jade); font-weight: 600; }
+.su-row svg { vertical-align: middle; }
+.su-stack, .su-return, .su-issues { display: grid; min-width: 0; gap: 12px; }
+.su-detail { padding: 0; margin: 0; border: 0; font-size: 15px; overflow-wrap: anywhere; }
+.su-detail h3 { font: 520 22px/1.25 var(--serif); }
+.su-detail section, .su-audit { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 16px; }
+.su-return, .su-issues { background: var(--tint); padding: 14px; border-radius: 5px; gap: 9px; }
+.su-issues { margin: 0 12px 16px; }
+.su-history { display: grid; gap: 0; }
+.su-history summary, .su-audit summary { font-size: 14px; font-weight: 600; cursor: pointer; }
+.su-event { display: block; padding: 15px 12px; font-size: 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.su-event p { margin-top: 5px; white-space: pre-wrap; }
+.su-event details, .su-audit .su-history { margin-top: 10px; }
+.su-event .text-link { margin-inline-start: 12px; font-size: 13px; }
+.sandbox-panel .su-help { padding: 0 12px 15px; }
+.su-feedback:not(:empty) { position: sticky; bottom: 0; margin-top: 12px; background: var(--tint); padding: 12px; font-size: 14px; }
+.sandbox-panel .error-text { color: #8a2633; }
+.admin-sidebar { max-height: 100dvh; overflow-y: auto; }
+@media (max-width: 1040px) {
+  .su-row { grid-template-columns: minmax(0, 1.4fr) minmax(100px, 1fr); gap: 12px 6px; font-size: 14px; padding-inline: 10px; }
+  .su-row > span:nth-child(even) { text-align: right; }
+  .su-row small { font-size: 12px; }
+  .su-toolbar { gap: 8px; padding-inline: 8px; }
+  .su-event .text-link { display: block; margin: 4px 0; }
+}
+@media (max-width: 600px) {
+  .su-toolbar .table-search { flex-basis: 100%; }
+  .su-toolbar select { flex: 1; }
+  .su-row .badge { font-size: 12px; }
+  .su-detail .su-pair { font-size: 14px; }
+  .su-issues .text-link { overflow-wrap: anywhere; flex-wrap: wrap; text-align: left; }
+}

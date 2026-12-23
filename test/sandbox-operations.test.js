@@ -1,0 +1,216 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { lineRefund } from '../shared/sandbox.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'si-sandbox-'));
+const merchant = 'MTEST001';
+Object.assign(process.env, {
+  DATA_DIR: dir, DEMO_CATALOG: '1', RAILWAY_SERVICE_ID: '', CURRENCY: 'CLP', STORE_PREVIEW: '1',
+  PUBLIC_ORIGIN: 'https://example.test', SUMUP_ENV: 'sandbox', SUMUP_SANDBOX_ENABLED: '1',
+  SUMUP_API_KEY: 'test', SUMUP_MERCHANT_CODE: merchant, FLOW_ENABLED: '0'
+});
+const { db } = await import('../server/db.js');
+const { createSandboxOrder, refreshSandboxOrder, sandboxAction, reconcileSandbox, sumupWebhook } = await import('../server/sumup.js');
+const { allocations, history, read, details } = await import('../server/sandbox-ledger.js');
+const { adminData } = await import('../server/commerce.js');
+const before = adminData();
+test.beforeEach(() => {
+  db.exec('DELETE FROM sumup_activity; DELETE FROM sumup_returns; DELETE FROM sumup_operations; DELETE FROM sumup_sandbox_orders;');
+});
+test.after(() => {
+  try { assert.deepEqual(adminData(), before); }
+  finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+function provider(t) {
+  const fixture = { payments: [], refunds: [], verified: true };
+  const map = new Map();
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    assert.equal(new URL(url).origin, 'https://api.sumup.com');
+    const { pathname, searchParams } = new URL(url);
+    const id = pathname.split('/').at(-1);
+    if (pathname === '/v1/merchants/' + merchant) return Response.json({
+      merchant_code: merchant, sandbox: fixture.verified, default_currency: 'CLP'
+    });
+    if (opts.method === 'POST' && pathname === '/v0.1/checkouts') {
+      const body = JSON.parse(opts.body);
+      const key = randomUUID();
+      const co = { ...body, id: key, status: 'PENDING', hosted_checkout_url: 'https://checkout.sumup.com/pay/' + key };
+      map.set(key, co);
+      fixture.payments.push(co);
+      fixture.co = co;
+      if (fixture.lost) throw new Error('offline');
+      return Response.json(co);
+    }
+    if (pathname === '/v0.1/checkouts') {
+      return Response.json(fixture.payments.filter(x => x.checkout_reference === searchParams.get('checkout_reference')));
+    }
+    if (pathname.startsWith('/v0.1/checkouts/')) {
+      if (fixture.offline) throw new Error('offline');
+      if (opts.method === 'DELETE') map.get(id).status = 'EXPIRED';
+      return Response.json(map.get(id));
+    }
+    if (id === 'transactions' && searchParams.get('transaction_code') === fixture.tx.transaction_code) {
+      return Response.json(fixture.tx);
+    }
+    if (opts.method === 'POST' && pathname === '/v1.0/merchants/' + merchant + '/payments/' + fixture.tx.id + '/refunds') {
+      const data = JSON.parse(opts.body);
+      fixture.refunds.push(data);
+      if (fixture.reject) return new Response(null, { status: 422 });
+      fixture.tx.events.push({ type: 'REFUND', status: 'REFUNDED', amount: data.amount ?? fixture.tx.amount });
+      if (fixture.timeout) throw new Error('timeout');
+      return new Response(null, { status: 201 });
+    }
+    throw new Error('Unexpected request');
+  });
+  fixture.pay = () => {
+    const id = randomUUID();
+    const code = 'TX' + id.slice(0,8);
+    fixture.co.status = 'PAID';
+    fixture.co.transactions = [{ id, transaction_code: code, status: 'SUCCESSFUL' }];
+    fixture.tx = { id, transaction_code: code, status: 'SUCCESSFUL', simple_status: 'SUCCESSFUL', events: [],
+      currency: 'CLP', merchant_code: merchant, amount: fixture.co.amount,
+      links: [{ rel: 'refund', min_amount: 1, max_amount: fixture.co.amount }] };
+  };
+  return fixture;
+}
+const basket = () => ({ items: [{ id: 2, quantity: 2 }], code: 'ISABELLA10', token: randomUUID(), expectedTotal: 268200 });
+const start = async () => (await createSandboxOrder(basket())).reference;
+const action = (ref, action, body = {}) => sandboxAction(ref, { ...body, action });
+const request = (ref, id, amount = 268200, more = {}) => action(ref, 'request', { id, amount, reason: 'Prueba local', ...more });
+const due = ref => db.prepare('UPDATE sumup_operations SET next_check=0 WHERE reference=?').run(ref);
+const view = ref => details(read(ref));
+
+test('un aviso perdido se recupera aunque no vuelva el comprador, se reintenta un rechazo y se libera al vencer', async t => {
+  const api = provider(t);
+  const ref = await start();
+  assert.equal(allocations().stock.get(2), 2);
+  api.co.status = 'FAILED';
+  api.co.transactions = [{ status: 'FAILED', return_code: 'DECLINED' }];
+  due(ref);
+  await reconcileSandbox();
+  assert.equal(view(ref).state, 'FAILED');
+  assert.equal(view(ref).inventory, 'RELEASED');
+  assert.equal(view(ref).attempts[0].reason, 'DECLINED');
+  assert.equal((await action(ref, 'retry')).checkoutUrl, api.co.hosted_checkout_url);
+  assert.equal(api.payments.length, 1);
+  assert.equal(view(ref).inventory, 'RESERVED');
+  api.co.status = 'EXPIRED';
+  assert.equal((await refreshSandboxOrder(ref)).inventory, 'RELEASED');
+  const retry = await action(ref, 'retry', { token: randomUUID() });
+  assert.equal(retry.parent, ref);
+  assert.equal((await action(ref, 'retry', { token: randomUUID() })).reference, retry.reference);
+  assert.equal(api.payments.length, 2);
+  assert.equal((await action(retry.reference,'cancel')).state, 'CANCELLED');
+  assert.equal(allocations().stock.get(2), undefined);
+});
+
+test('recupera una creación incierta, detecta falta de red y reconcilia un contracargo posterior al pago', async t => {
+  const api = provider(t);
+  api.lost = true;
+  await assert.rejects(start());
+  const ref = api.co.checkout_reference;
+  assert.equal(view(ref).state, 'UNKNOWN');
+  assert.equal((await refreshSandboxOrder(ref)).state, 'PENDING');
+  api.pay();
+  api.offline = true;
+  await assert.rejects(refreshSandboxOrder(ref));
+  assert.ok(view(ref).lastError);
+  api.offline = false;
+  due(ref);
+  await reconcileSandbox();
+  assert.equal(view(ref).state, 'PAID');
+  assert.equal(view(ref).inventory, 'SOLD');
+  assert.ok(history(ref).some(e => e.mail));
+  api.tx.simple_status = 'CHARGEBACK';
+  due(ref);
+  await reconcileSandbox();
+  assert.equal(view(ref).state, 'DISPUTED');
+  await assert.rejects(request(ref, randomUUID()));
+  await assert.rejects(action(ref, 'ship', { status: 'PREPARING' }));
+});
+
+test('entrega, devolución por pieza con cupón, reposición única y reembolso del saldo', async t => {
+  const api = provider(t);
+  const ref = await start();
+  api.pay();
+  await assert.rejects(action(ref, 'ship', { status: 'DELIVERED' }));
+  for (const status of ['PREPARING','SENT','DELIVERED']) await action(ref, 'ship', { status, tracking: 'TEST' });
+  const id = randomUUID();
+  await assert.rejects(request(ref, id, 149000, { product: 2, quantity: 1 }));
+  await request(ref, id, 134100, { product: 2, quantity: 1 });
+  await assert.rejects(request(ref, randomUUID()));
+  await action(ref, 'approve', { id });
+  await assert.rejects(action(ref, 'refund', { id }));
+  await action(ref, 'receive', { id, restock: true });
+  await assert.rejects(action(ref, 'receive', { id, restock: true }));
+  assert.equal(allocations().stock.get(2), 1);
+  const results = await Promise.allSettled([action(ref, 'refund', { id }), action(ref, 'refund', { id })]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length, 1);
+  assert.deepEqual(api.refunds, [{ amount: 1341 }]);
+  assert.equal(view(ref).state, 'PARTIAL');
+  assert.equal(view(ref).returns[0].status, 'CONFIRMED');
+  await assert.rejects(request(ref, randomUUID(), 134200));
+  const second = randomUUID();
+  await request(ref, second, 134100);
+  await action(ref, 'approve', { id: second });
+  await action(ref, 'refund', { id: second });
+  assert.equal(view(ref).state, 'REFUNDED');
+  assert.equal(view(ref).shipping, 'DELIVERED');
+  assert.equal(view(ref).refunded, 268200);
+  assert.equal(allocations().stock.get(2), 1);
+  assert.ok(history(ref).some(e => e.kind === 'Devolución'));
+});
+
+test('límites del proveedor, denegación, cuenta real bloqueada y respuesta perdida sin doble envío', async t => {
+  const api = provider(t);
+  const ref = await start();
+  api.pay();
+  api.tx.links[0].min_amount = 2682;
+  await assert.rejects(request(ref, randomUUID(), 100000));
+  const denied = randomUUID();
+  await request(ref, denied);
+  await action(ref, 'deny', { id: denied, note: 'Rechazo de prueba' });
+  assert.equal(view(ref).returns[0].status, 'DENIED');
+  const id = randomUUID();
+  await request(ref, id);
+  await action(ref, 'approve', { id });
+  api.verified = false;
+  await assert.rejects(action(ref, 'refund', { id }), { status: 403 });
+  assert.equal(api.refunds.length, 0);
+  api.verified = true;
+  api.timeout = true;
+  await assert.rejects(action(ref, 'refund', { id }));
+  assert.equal(view(ref).returns[0].status, 'CHECK');
+  await assert.rejects(action(ref, 'refund', { id }));
+  assert.deepEqual(api.refunds, [{}]);
+  assert.equal(view(ref).returns[0].status, 'CONFIRMED');
+  assert.equal(view(ref).inventory, 'RELEASED');
+  assert.equal(view(ref).state, 'REFUNDED');
+});
+
+test('un reembolso externo se verifica aunque ya estaba pagado y se repita la notificación', async t => {
+  const api = provider(t);
+  const ref = await start();
+  api.pay();
+  await refreshSandboxOrder(ref);
+  api.tx.events = [{ type: 'REFUND', amount: 275, status: 'REFUNDED' }];
+  const hook = { event_type: 'CHECKOUT_STATUS_CHANGED', id: api.co.id };
+  await sumupWebhook(hook);
+  await sumupWebhook(hook);
+  assert.equal(view(ref).refunded, 27500);
+  assert.equal(view(ref).state, 'PARTIAL');
+  api.tx.currency = 'USD';
+  await assert.rejects(refreshSandboxOrder(ref));
+  assert.equal(view(ref).refunded, 27500);
+});
+
+test('el redondeo del descuento por unidad conserva el total en pesos', () => {
+  const order = { subtotal: 3500, total: 3100, lines: [{ id: 1, quantity: 3, price: 1100 }, { id: 2, quantity: 1, price: 200 }] };
+  const amounts = [0,1,2].map(i => lineRefund(order,1,i,1)).concat(lineRefund(order,2,0,1));
+  assert.equal(amounts.reduce((a,b)=>a+b), 3100);
+});

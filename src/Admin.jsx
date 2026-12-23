@@ -1,15 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Box, ClipboardList, ExternalLink, LogOut, Pencil, Search, ShoppingBag, Tag, Ticket, Trash2 } from 'lucide-react';
+import { ArrowLeft, Box, ClipboardList, CreditCard, Activity, Undo2, ExternalLink, LogOut, Pencil, Search, ShoppingBag, Tag, Ticket, Trash2 } from 'lucide-react';
 import { categories, money } from '../shared/catalog.js';
 import { AddButton, ConfirmDelete, Editor, OrderDetail } from './AdminForms.jsx';
 import { api, Brand, ErrorText, Field } from './ui.jsx';
+
+const SandboxPanel = React.lazy(() => import('./SandboxPanel.jsx'));
 
 const sections = [
   { id: 'products', title: 'Productos', description: 'Administra las piezas de tu colección.', icon: ShoppingBag },
   { id: 'stock', title: 'Inventario', description: 'Consulta existencias y ajusta las unidades disponibles.', icon: Box },
   { id: 'offers', title: 'Ofertas', description: 'Define precios especiales y programa su vigencia.', icon: Tag },
   { id: 'coupons', title: 'Códigos promocionales', description: 'Crea descuentos para aplicar en la bolsa.', icon: Ticket },
-  { id: 'orders', title: 'Pedidos', description: 'Consulta los pedidos recibidos y actualiza su estado.', icon: ClipboardList }
+  { id: 'orders', title: 'Pedidos', description: 'Consulta los pedidos recibidos y actualiza su estado.', icon: ClipboardList },
+  { id: 'pagos', title: 'Pagos', description: 'Consulta los cobros de prueba y recupera pagos pendientes.', icon: CreditCard, sandbox: true },
+  { id: 'devoluciones', title: 'Devoluciones', description: 'Gestiona solicitudes, recepción de piezas y reembolsos.', icon: Undo2, sandbox: true },
+  { id: 'monitoreo', title: 'Monitoreo', description: 'Revisa los avisos, las verificaciones y los errores de SumUp.', icon: Activity, sandbox: true }
 ];
 
 function Badge({ children, tone = 'neutral' }) {
@@ -89,66 +94,6 @@ function PromotionTable({ resource, data, edit, remove }) {
   </div>;
 }
 
-const sandboxLabels = {
-  CREATING: 'Iniciando', PENDING: 'Pendiente', PAID: 'Pagado en prueba', FAILED: 'Rechazado',
-  EXPIRED: 'Vencido', ERROR: 'No iniciado'
-};
-
-function SandboxOrders({ rows, reload, notify }) {
-  const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
-  async function verify(reference) {
-    setBusy(reference);
-    setError('');
-    try {
-      const result = await api('/admin/sumup/checkouts/' + reference + '/refresh', { method: 'POST' });
-      if (result.state === 'PAID') {
-        try {
-          const saved = JSON.parse(sessionStorage.getItem('sultana-sumup'));
-          if (saved?.reference === reference) {
-            if (JSON.stringify(saved.cart) === localStorage.getItem('sultana-bolsa')) localStorage.removeItem('sultana-bolsa');
-            sessionStorage.removeItem('sultana-sumup');
-          }
-        } catch {}
-      }
-      notify('SumUp Sandbox · ' + sandboxLabels[result.state]);
-      await reload();
-    } catch (error) {
-      setError(error.message);
-    } finally {
-      setBusy('');
-    }
-  }
-  useEffect(() => {
-    const reference = new URLSearchParams(location.search).get('sumup');
-    if (/^SI-TEST-[A-F0-9]{16}$/.test(reference)) {
-      history.replaceState(null, '', '/admin?seccion=pedidos');
-      verify(reference);
-    }
-  }, []);
-  return <section className="table-panel sandbox-panel" aria-label="SumUp Sandbox">
-    <header>
-      <div><h2>SumUp Sandbox</h2><p>Solo pruebas. No hay cobros reales ni cambios de inventario.</p></div>
-      <a href="/" className="button compact">Probar compra <ExternalLink size={15} /></a>
-    </header>
-    <ErrorText>{error}</ErrorText>
-    <Table headers={['Prueba', 'Total', 'Estado', 'Confirmación']} empty="Inicia una compra de prueba desde la bolsa.">
-      {rows.map(row => <tr key={row.reference}>
-        <td><strong>{row.lines.map(line => line.quantity + ' × ' + line.name).join(', ')}</strong>
-          <small>{row.reference} · {dateOnly(row.created)}</small></td>
-        <td>{money(row.total, 'CLP')}{row.code && <small>{row.code}</small>}</td>
-        <td><Badge tone={row.state === 'PAID' ? 'green' : row.state === 'PENDING' ? 'amber' : 'neutral'}>
-          {sandboxLabels[row.state]}</Badge>
-          {row.transactionCode && <small>{row.transactionCode}</small>}</td>
-        <td>{['PENDING', 'FAILED'].includes(row.state)
-          ? <button className="button secondary compact" disabled={!!busy} onClick={() => verify(row.reference)}>
-            {busy === row.reference ? 'Verificando…' : 'Verificar'}</button>
-          : row.notifiedAt ? 'Aviso verificado' : row.verifiedAt ? 'API verificada' : '—'}</td>
-      </tr>)}
-    </Table>
-  </section>;
-}
-
 function OrderTable({ rows, select }) {
   return <div className="table-panel">
     <Table headers={['Pedido', 'Cliente', 'Fecha', 'Total', 'Estado', 'Acciones']} empty="Aún no hay pedidos.">
@@ -199,7 +144,8 @@ export default function Admin() {
   const [data, setData] = useState(null);
   const [active, setActive] = useState(() => {
     const query = new URLSearchParams(location.search);
-    return query.has('sumup') || query.get('seccion') === 'pedidos' ? 'orders' : 'products';
+    if (query.has('sumup') || query.get('seccion') === 'pedidos') return 'orders';
+    return sections.find(s => s.id === query.get('seccion'))?.id || 'products';
   });
   const [modal, setModal] = useState(null);
   const [error, setError] = useState('');
@@ -265,7 +211,7 @@ export default function Admin() {
     <aside className="admin-sidebar">
       <a className="admin-brand" href="/" aria-label="Sultana Isabella, tienda"><Brand stacked /></a>
       <nav aria-label="Administración">
-        {sections.map(({ id, title, icon: Icon }) => <button key={id} aria-current={active === id ? 'page' : undefined} onClick={() => { setActive(id); setNotice(''); }}><Icon /> {title}</button>)}
+        {sections.filter(s => !s.sandbox || data?.sumupSandbox).map(({ id, title, icon: Icon }) => <button key={id} aria-current={active === id ? 'page' : undefined} onClick={() => { setActive(id); setNotice(''); history.replaceState(null, '', '/admin?seccion=' + (id === 'orders' ? 'pedidos' : id)); }}><Icon /> {title}</button>)}
       </nav>
       <div className="admin-side-bottom">
         <a href="/"><ExternalLink /> Ver tienda</a><button onClick={signOut}><LogOut /> Cerrar sesión</button>
@@ -289,8 +235,12 @@ export default function Admin() {
           <ProductTable key={active} data={data} inventory={active === 'stock'} edit={edit} remove={remove} />
         </>}
         {['offers', 'coupons'].includes(active) && <PromotionTable resource={active} data={data} edit={edit} remove={remove} />}
+        {(active === 'orders' || section.sandbox) && data.sumupSandbox &&
+          <React.Suspense fallback={<p role="status">Cargando pruebas…</p>}>
+            <SandboxPanel key={active} data={data} reload={reload} notify={setNotice} section={active} />
+          </React.Suspense>}
+        {section.sandbox && !data.sumupSandbox && <p className="notice">SumUp Sandbox está desactivado.</p>}
         {active === 'orders' && <>
-          {data.sumupSandbox && <SandboxOrders rows={data.sandboxOrders} reload={reload} notify={setNotice} />}
           {data.preview ? <p className="notice">Vista previa · La tienda no recibe pedidos reales.</p>
             : data.currency === 'CLP' && !data.flowEnabled && <p className="notice">Flow está desactivado. Los pedidos nuevos se confirman manualmente.</p>}
           <OrderTable rows={data.orders} select={row => setModal({ type: 'order', row })} />

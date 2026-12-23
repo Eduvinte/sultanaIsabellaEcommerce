@@ -35,6 +35,7 @@ test('SumUp solo en vista previa, con sesión administrativa y comercio Sandbox 
   const account = { merchant_code: merchant, default_currency: 'CLP', sandbox: true };
   let profile, payment;
   const id = randomUUID();
+  const txId = randomUUID();
   const url = 'https://checkout.sumup.com/pay/' + id;
   const posts = [];
   t.mock.method(globalThis, 'fetch', async (href, options) => {
@@ -48,6 +49,9 @@ test('SumUp solo en vista previa, con sesión administrativa y comercio Sandbox 
       return Response.json(payment);
     }
     if (options.method === 'GET' && href === endpoint + '/v0.1/checkouts/' + id) return Response.json(payment);
+    if (options.method === 'GET' && href === endpoint + '/v2.1/merchants/' + merchant + '/transactions?transaction_code=TESTCODE') {
+      return Response.json({ merchant_code: merchant, transaction_code: 'TESTCODE', currency: 'CLP', amount: 1341, id: txId, status: 'SUCCESSFUL' });
+    }
     return new Response(null, { status: 404 });
   });
 

@@ -7,8 +7,10 @@ import { db } from './db.js';
 import { authenticated, login, logout } from './auth.js';
 import { FlowError } from './flow.js';
 import {
-  createSandboxOrder, refreshSandboxOrder, sandboxEnabled, sandboxOrders, SumUpError, sumupWebhook
+  createSandboxOrder, refreshSandboxOrder, sandboxEnabled, sandboxOrders, SumUpError, sumupWebhook,
+  sandboxAction, reconcileSandbox
 } from './sumup.js';
+import { allocations, history } from './sandbox-ledger.js';
 import { adminLink, callback, placeOrder, receipt, reconcile, refreshPayment } from './payments.js';
 import {
   adminData, catalog, deleteProduct, integer, quote, reject,
@@ -75,8 +77,16 @@ app.use('/api/admin', (req, _res, next) => {
 });
 app.get('/api/admin', (_req, res) => res.json({
   ...adminData(), preview: process.env.STORE_PREVIEW === '1',
-  sumupSandbox: sandboxEnabled, sandboxOrders: sandboxEnabled ? sandboxOrders() : []
+  sumupSandbox: sandboxEnabled, sandboxOrders: sandboxEnabled ? sandboxOrders() : [],
+  sandboxStock: sandboxEnabled ? Object.fromEntries(allocations().stock) : {}
 }));
+app.get('/api/admin/sumup/activity', (req, res) => {
+  if (!sandboxEnabled) reject('Sandbox desactivado.', 403);
+  res.json(history(req.query.reference, req.query.before));
+});
+app.post('/api/admin/sumup/checkouts/:reference/actions', async (req, res) => {
+  res.json(await sandboxAction(req.params.reference, req.body || {}));
+});
 app.post('/api/admin/sumup/checkouts', async (req, res) => {
   res.status(201).json(await createSandboxOrder(req.body || {}));
 });
@@ -150,7 +160,7 @@ const port = Number(process.env.PORT || 5173);
 if (import.meta.main) {
   server.listen(port, host, () => console.log(`Sultana Isabella · http://${host}:${port}`));
   const repeat = () => setTimeout(() => {
-    reconcile().catch(() => console.warn('No se pudo revisar la cola de pagos.')).finally(repeat);
+    Promise.all([reconcile(), reconcileSandbox()]).catch(() => console.warn('No se pudo revisar la cola de pagos.')).finally(repeat);
   }, 60_000).unref();
   repeat();
 }
