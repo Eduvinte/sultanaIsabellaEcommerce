@@ -89,6 +89,66 @@ function PromotionTable({ resource, data, edit, remove }) {
   </div>;
 }
 
+const sandboxLabels = {
+  CREATING: 'Iniciando', PENDING: 'Pendiente', PAID: 'Pagado en prueba', FAILED: 'Rechazado',
+  EXPIRED: 'Vencido', ERROR: 'No iniciado'
+};
+
+function SandboxOrders({ rows, reload, notify }) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  async function verify(reference) {
+    setBusy(reference);
+    setError('');
+    try {
+      const result = await api('/admin/sumup/checkouts/' + reference + '/refresh', { method: 'POST' });
+      if (result.state === 'PAID') {
+        try {
+          const saved = JSON.parse(sessionStorage.getItem('sultana-sumup'));
+          if (saved?.reference === reference) {
+            if (JSON.stringify(saved.cart) === localStorage.getItem('sultana-bolsa')) localStorage.removeItem('sultana-bolsa');
+            sessionStorage.removeItem('sultana-sumup');
+          }
+        } catch {}
+      }
+      notify('SumUp Sandbox · ' + sandboxLabels[result.state]);
+      await reload();
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setBusy('');
+    }
+  }
+  useEffect(() => {
+    const reference = new URLSearchParams(location.search).get('sumup');
+    if (/^SI-TEST-[A-F0-9]{16}$/.test(reference)) {
+      history.replaceState(null, '', '/admin?seccion=pedidos');
+      verify(reference);
+    }
+  }, []);
+  return <section className="table-panel sandbox-panel" aria-label="SumUp Sandbox">
+    <header>
+      <div><h2>SumUp Sandbox</h2><p>Solo pruebas. No hay cobros reales ni cambios de inventario.</p></div>
+      <a href="/" className="button compact">Probar compra <ExternalLink size={15} /></a>
+    </header>
+    <ErrorText>{error}</ErrorText>
+    <Table headers={['Prueba', 'Total', 'Estado', 'Confirmación']} empty="Inicia una compra de prueba desde la bolsa.">
+      {rows.map(row => <tr key={row.reference}>
+        <td><strong>{row.lines.map(line => line.quantity + ' × ' + line.name).join(', ')}</strong>
+          <small>{row.reference} · {dateOnly(row.created)}</small></td>
+        <td>{money(row.total, 'CLP')}{row.code && <small>{row.code}</small>}</td>
+        <td><Badge tone={row.state === 'PAID' ? 'green' : row.state === 'PENDING' ? 'amber' : 'neutral'}>
+          {sandboxLabels[row.state]}</Badge>
+          {row.transactionCode && <small>{row.transactionCode}</small>}</td>
+        <td>{['PENDING', 'FAILED'].includes(row.state)
+          ? <button className="button secondary compact" disabled={!!busy} onClick={() => verify(row.reference)}>
+            {busy === row.reference ? 'Verificando…' : 'Verificar'}</button>
+          : row.notifiedAt ? 'Aviso verificado' : row.verifiedAt ? 'API verificada' : '—'}</td>
+      </tr>)}
+    </Table>
+  </section>;
+}
+
 function OrderTable({ rows, select }) {
   return <div className="table-panel">
     <Table headers={['Pedido', 'Cliente', 'Fecha', 'Total', 'Estado', 'Acciones']} empty="Aún no hay pedidos.">
@@ -137,7 +197,10 @@ function Login({ afterLogin }) {
 export default function Admin() {
   const [signedIn, setSignedIn] = useState(null);
   const [data, setData] = useState(null);
-  const [active, setActive] = useState('products');
+  const [active, setActive] = useState(() => {
+    const query = new URLSearchParams(location.search);
+    return query.has('sumup') || query.get('seccion') === 'pedidos' ? 'orders' : 'products';
+  });
   const [modal, setModal] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -227,7 +290,9 @@ export default function Admin() {
         </>}
         {['offers', 'coupons'].includes(active) && <PromotionTable resource={active} data={data} edit={edit} remove={remove} />}
         {active === 'orders' && <>
-          {data.currency === 'CLP' && !data.flowEnabled && <p className="notice">Flow está desactivado. Los pedidos nuevos se confirman manualmente.</p>}
+          {data.sumupSandbox && <SandboxOrders rows={data.sandboxOrders} reload={reload} notify={setNotice} />}
+          {data.preview ? <p className="notice">Vista previa · La tienda no recibe pedidos reales.</p>
+            : data.currency === 'CLP' && !data.flowEnabled && <p className="notice">Flow está desactivado. Los pedidos nuevos se confirman manualmente.</p>}
           <OrderTable rows={data.orders} select={row => setModal({ type: 'order', row })} />
         </>}
         {modal?.type === 'edit' && <Editor resource={active} row={modal.row} data={data} close={close} complete={complete} />}

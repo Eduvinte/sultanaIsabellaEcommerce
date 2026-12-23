@@ -44,6 +44,12 @@ db.exec(`
     UNIQUE(environment, flow_order)
   );
   CREATE INDEX IF NOT EXISTS flow_pending ON flow_payments(state, environment, checked_at);
+  CREATE TABLE IF NOT EXISTS sumup_sandbox_orders (
+    reference TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, merchant TEXT NOT NULL,
+    lines TEXT NOT NULL, subtotal INTEGER NOT NULL, discount INTEGER NOT NULL, coupon TEXT,
+    checkout_id TEXT UNIQUE, checkout_url TEXT, state TEXT NOT NULL DEFAULT 'CREATING',
+    created TEXT NOT NULL, verified_at TEXT, notified_at TEXT, transaction_code TEXT
+  );
   CREATE TABLE IF NOT EXISTS images (
     id TEXT PRIMARY KEY, data BLOB NOT NULL
   );

@@ -215,6 +215,11 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--jade); }
 .admin-stats span { font-size: clamp(13px, 1.23vw, 19px); }
 .admin-stats strong { font: 515 clamp(29px, 3.36vw, 53px)/1.03 var(--serif); }
 .table-panel { min-width: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--white); padding: 8px; }
+.cart-contents { min-width: 0; border: 0; margin: 0; padding: 0; }
+.sandbox-panel { margin-bottom: 24px; }
+.sandbox-panel header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 12px 20px; }
+.sandbox-panel h2 { font: 500 24px var(--serif); margin: 0 0 5px; }
+.sandbox-panel p { margin: 0; color: var(--muted); font-size: 14px; }
 .table-toolbar { display: flex; gap: 16px; padding: 15px 12px 22px; }
 .table-toolbar > * { max-width: 42%; }
 .table-toolbar > select { width: 32%; }

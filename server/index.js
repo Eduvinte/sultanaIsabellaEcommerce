@@ -6,6 +6,9 @@ import { resolve } from 'node:path';
 import { db } from './db.js';
 import { authenticated, login, logout } from './auth.js';
 import { FlowError } from './flow.js';
+import {
+  createSandboxOrder, refreshSandboxOrder, sandboxEnabled, sandboxOrders, SumUpError, sumupWebhook
+} from './sumup.js';
 import { adminLink, callback, placeOrder, receipt, reconcile, refreshPayment } from './payments.js';
 import {
   adminData, catalog, deleteProduct, integer, quote, reject,
@@ -27,7 +30,7 @@ app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
-// Solo estas dos rutas reciben POST externos de Flow. Ninguna usa la sesión de la tienda.
+// Las notificaciones externas de los proveedores no usan la sesión de la tienda.
 const flowForm = express.urlencoded({ extended: false, limit: '4kb', parameterLimit: 8 });
 app.post('/api/flow/confirm', flowForm, async (req, res) => {
   await callback(req.body?.token, false);
@@ -36,6 +39,10 @@ app.post('/api/flow/confirm', flowForm, async (req, res) => {
 app.post('/api/flow/return', flowForm, async (req, res) => {
   const key = await callback(req.body?.token, true);
   res.redirect(303, '/#pago=' + key);
+});
+app.post('/api/sumup/webhook', express.json({ limit: '8kb' }), async (req, res) => {
+  await sumupWebhook(req.body);
+  res.sendStatus(200);
 });
 app.use('/api', (req, res, next) => {
   if (!['GET', 'HEAD'].includes(req.method)) {
@@ -54,7 +61,7 @@ app.get('/api/health', (_req, res) => {
   db.prepare('SELECT 1 FROM settings LIMIT 1').get();
   res.json({ ok: true });
 });
-app.get('/api/catalog', (_req, res) => res.json(catalog()));
+app.get('/api/catalog', (req, res) => res.json({ ...catalog(), sumupSandbox: sandboxEnabled && authenticated(req) }));
 app.post('/api/quote', (req, res) => res.json(quote(req.body || {})));
 app.post('/api/orders', async (req, res) => res.status(201).json(await placeOrder(req.body || {})));
 app.post('/api/flow/receipt', (req, res) => res.json(receipt(req.body?.receipt)));
@@ -66,7 +73,16 @@ app.use('/api/admin', (req, _res, next) => {
   if (!authenticated(req)) reject('Inicia sesión para acceder al panel.', 401);
   next();
 });
-app.get('/api/admin', (_req, res) => res.json(adminData()));
+app.get('/api/admin', (_req, res) => res.json({
+  ...adminData(), preview: process.env.STORE_PREVIEW === '1',
+  sumupSandbox: sandboxEnabled, sandboxOrders: sandboxEnabled ? sandboxOrders() : []
+}));
+app.post('/api/admin/sumup/checkouts', async (req, res) => {
+  res.status(201).json(await createSandboxOrder(req.body || {}));
+});
+app.post('/api/admin/sumup/checkouts/:reference/refresh', async (req, res) => {
+  res.json(await refreshSandboxOrder(req.params.reference));
+});
 
 const idOf = req => integer(Number(req.params.id), 'Identificador', 1, Number.MAX_SAFE_INTEGER);
 for (const [resource, save, remove] of [
@@ -121,7 +137,7 @@ if (dev) {
 }
 
 app.use((error, _req, res, _next) => {
-  if (error instanceof FlowError) return res.status(502).json({ error: error.message });
+  if (error instanceof FlowError || error instanceof SumUpError) return res.status(502).json({ error: error.message });
   if (error.status === 413) return res.status(413).json({ error: 'El archivo supera el tamaño permitido.' });
   if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Solicitud inválida.' });
   if (error.status >= 400 && error.status < 500) return res.status(error.status).json({ error: error.message });

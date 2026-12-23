@@ -69,7 +69,7 @@ function PaymentResult({ receipt, close, paid }) {
   </Dialog>;
 }
 
-function Cart({ lines, change, currency, flowEnabled, preview, onPayment, onClose, onOrder, backToCatalog }) {
+function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, onPayment, onClose, onOrder, backToCatalog }) {
   const [code, setCode] = useState('');
   const [applied, setApplied] = useState('');
   const [quote, setQuote] = useState(null);
@@ -82,6 +82,7 @@ function Cart({ lines, change, currency, flowEnabled, preview, onPayment, onClos
   const items = lines.map(({ product, quantity }) => ({ id: product.id, quantity }));
   const subtotal = lines.reduce((sum, { product, quantity }) => sum + (product.salePrice ?? product.price) * quantity, 0);
   const pricedCart = JSON.stringify({ items, subtotal });
+  const sandboxRequest = useRef(null);
   const discount = quote?.signature === pricedCart ? quote.discount : 0;
   const canPay = flowEnabled && subtotal > discount;
   const useFlow = canPay && method === 'flow';
@@ -107,6 +108,31 @@ function Cart({ lines, change, currency, flowEnabled, preview, onPayment, onClos
       setQuote(null);
       setError(error.message);
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startSandbox() {
+    setBusy(true);
+    setError('');
+    const expectedTotal = subtotal - discount;
+    const signature = JSON.stringify({ items, expectedTotal, applied });
+    if (sandboxRequest.current?.signature !== signature) {
+      sandboxRequest.current = { signature, token: crypto.randomUUID() };
+    }
+    try {
+      const result = await api('/admin/sumup/checkouts', {
+        method: 'POST', body: { items, code: applied, expectedTotal, token: sandboxRequest.current.token }
+      });
+      if (!result.checkoutUrl) throw new Error('Esta prueba ya terminó. Revisa el resultado en Pedidos.');
+      try {
+        const cart = Object.fromEntries(items.map(({ id, quantity }) => [id, quantity]));
+        sessionStorage.setItem('sultana-sumup', JSON.stringify({ reference: result.reference, cart }));
+      } catch {}
+      window.location.assign(result.checkoutUrl);
+    } catch (error) {
+      if (error.name !== 'TypeError') sandboxRequest.current = null;
+      setError(error.message);
       setBusy(false);
     }
   }
@@ -167,7 +193,7 @@ function Cart({ lines, change, currency, flowEnabled, preview, onPayment, onClos
         <Field label="Correo electrónico"><input name="email" type="email" autoComplete="email" required maxLength="150" /></Field>
         <Field label="Teléfono (opcional)"><input name="phone" type="tel" autoComplete="tel" maxLength="40" /></Field>
         <Field label="Notas (opcional)"><textarea name="notes" rows="2" maxLength="500" /></Field>
-      </form> : <>
+      </form> : <fieldset className="cart-contents" disabled={busy}>
         <ul className="cart-lines">
           {lines.map(({ product, quantity }) => <li key={product.id}>
             <img src={product.image} alt="" />
@@ -187,13 +213,19 @@ function Cart({ lines, change, currency, flowEnabled, preview, onPayment, onClos
           <button className="button secondary" disabled={busy || !code || unavailable}>Aplicar</button>
         </form>
         {applied && <div className="applied"><span><Check size={15} /> {applied} aplicado</span><button onClick={() => { setApplied(''); setQuote(null); setCode(''); }}>Quitar</button></div>}
-      </>}
+      </fieldset>}
       <ErrorText>{error}</ErrorText>
       <div className="cart-total">
         <div><span>Subtotal</span><span>{money(subtotal, currency)}</span></div>
         {discount > 0 && <div><span>Descuento</span><span>−{money(discount, currency)}</span></div>}
         <div className="total-line"><strong>Total ({currency})</strong><strong>{money(subtotal - discount, currency)}</strong></div>
-        {preview ? <>
+        {preview && sumupSandbox ? <>
+          <p className="preview-note"><strong>SumUp Sandbox · Solo administración</strong><br />
+            Usa una tarjeta de prueba. Esta compra no genera cobros ni descuenta inventario.</p>
+          <button className="button" disabled={busy || unavailable || subtotal <= discount} onClick={startSandbox}>
+            {busy ? 'Abriendo SumUp…' : 'Probar con SumUp'} <ArrowRight size={17} />
+          </button>
+        </> : preview ? <>
           <p className="preview-note">Estos precios son de muestra. Pronto podrás hacer tu pedido.</p>
           <button className="button" onClick={backToCatalog}>Seguir explorando <ArrowRight size={17} /></button>
         </> : checkout ? <>
@@ -343,6 +375,7 @@ export default function Store() {
       refresh();
     }} />}
     {panel === 'cart' && <Cart lines={lines} change={change} currency={catalog.currency} flowEnabled={catalog.flowEnabled} preview={catalog.preview}
+      sumupSandbox={catalog.sumupSandbox}
       onPayment={key => { setPanel(null); setReceipt(key); }}
       onClose={() => setPanel(null)}
       backToCatalog={() => { setPanel(null); goToCollection(); }}

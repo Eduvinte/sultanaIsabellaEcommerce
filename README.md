@@ -59,6 +59,16 @@ Con `STORE_PREVIEW=1` el catálogo, la bolsa y los descuentos funcionan, el serv
 
 Para generar el acceso en el primer arranque, configura `ADMIN_EMAIL` y `ADMIN_SETUP_PUBLIC_KEY` con la clave pública RSA en formato SPKI DER codificado en base64. La contraseña se genera en el servidor y se entrega cifrada en `admin-inicial.enc` dentro del volumen. Usa la clave privada local para descifrarla con RSA-OAEP y SHA-256. Guarda la clave privada fuera del repositorio. Para cambiar la contraseña puedes configurar `ADMIN_PASSWORD` en las variables privadas del servicio.
 
+## Compras de prueba con SumUp
+
+Esta integración solo admite Sandbox. En las variables privadas del servicio configura `SUMUP_API_KEY` y `SUMUP_MERCHANT_CODE` del comercio de prueba. Define `SUMUP_ENV=sandbox`, `SUMUP_SANDBOX_ENABLED=1`, `STORE_PREVIEW=1`, `FLOW_ENABLED=0`, `CURRENCY=CLP` y `PUBLIC_ORIGIN` con el origen HTTPS sin barra final. La clave se usa solo en el servidor. Antes de crear cada pago, el servidor consulta a SumUp y exige que coincidan el comercio y la moneda y que `sandbox` sea verdadero.
+
+1. Entra en `/admin?seccion=pedidos` y selecciona **Probar compra**. Solo la sesión de administración permite iniciar una prueba.
+2. Agrega una pieza, aplica un cupón si corresponde y elige **Probar con SumUp**. Usa únicamente una [tarjeta ficticia de SumUp](https://developer.sumup.com/online-payments/testing/) en la [página de pago alojada por SumUp](https://developer.sumup.com/online-payments/checkouts/hosted-checkout/).
+3. Vuelve al panel desde la página de pago. El servidor verifica la referencia, el identificador, la moneda, el importe y el comercio mediante la API. La ruta pública `/api/sumup/webhook` recibe [avisos de SumUp](https://developer.sumup.com/online-payments/webhooks/) y consulta esa misma API. Si un pago queda pendiente, pulsa **Verificar**.
+
+El panel muestra las últimas 20 pruebas de la tabla `sumup_sandbox_orders`. Las pruebas no generan ventas, reservas de stock ni usos de cupones. Para ocultar la función, establece `SUMUP_SANDBOX_ENABLED=0`. La integración también se deshabilita al salir de la vista previa.
+
 ## Configuración
 
 El servidor lee un archivo `.env` si existe.
