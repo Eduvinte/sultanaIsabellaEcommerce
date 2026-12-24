@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lineRefund } from '../shared/sandbox.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'si-sandbox-'));
+const dir = mkdtempSync(join(tmpdir(), 'cj-sandbox-'));
 const merchant = 'MTEST001';
 Object.assign(process.env, {
   DATA_DIR: dir, DEMO_CATALOG: '1', RAILWAY_SERVICE_ID: '', CURRENCY: 'CLP', STORE_PREVIEW: '1',
@@ -81,7 +81,7 @@ function provider(t) {
   };
   return fixture;
 }
-const basket = () => ({ delivery: { method: 'pickup' }, items: [{ id: 2, quantity: 2 }], code: 'ISABELLA10', token: randomUUID(), expectedTotal: 268200 });
+const basket = () => ({ delivery: { method: 'pickup' }, items: [{ id: 2, quantity: 2 }], code: 'CELISA10', token: randomUUID(), expectedTotal: 268200 });
 const start = async () => (await createSandboxOrder(basket())).reference;
 const action = (ref, action, body = {}) => sandboxAction(ref, { ...body, action });
 const request = (ref, id, amount = 268200, more = {}) => action(ref, 'request', { id, amount, reason: 'Prueba local', ...more });

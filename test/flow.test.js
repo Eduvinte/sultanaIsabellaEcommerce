@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 
-const dir = mkdtempSync(join(tmpdir(), 'sultana-test-'));
+const dir = mkdtempSync(join(tmpdir(), 'celisa-test-'));
 delete process.env.RAILWAY_SERVICE_ID;
 delete process.env.RAILWAY_VOLUME_MOUNT_PATH;
 delete process.env.ADMIN_PASSWORD_HASH;
@@ -76,7 +76,7 @@ after(() => {
 function input() {
   return {
     name: 'Prueba', email: 'prueba@example.test', token: randomUUID(), delivery: { method: 'pickup' }, items: [{ id: 1, quantity: 1 }],
-    code: 'ISABELLA10', expectedTotal: 134100, paymentMethod: 'flow'
+    code: 'CELISA10', expectedTotal: 134100, paymentMethod: 'flow'
   };
 }
 const stock = () => db.prepare('SELECT stock FROM products WHERE id = 1').get().stock;

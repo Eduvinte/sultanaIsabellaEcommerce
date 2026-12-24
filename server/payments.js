@@ -1,4 +1,5 @@
 import { db, transaction } from './db.js';
+import { prepareLive } from './sumup-live.js';
 import { order, reject, reservePayment, settlePayment } from './commerce.js';
 import { configured, createPayment, enabled, environment, FlowError, paymentStatus } from './flow.js';
 
@@ -45,7 +46,8 @@ async function prepare(id, create, fromAdmin = false) {
 }
 
 export async function placeOrder(body) {
-  const { id, startFlow, ...result } = order(body);
+  const { id, startFlow, startSumup, ...result } = order(body);
+  if (startSumup !== undefined) return prepareLive(id, startSumup);
   if (!read.get(id)) return result;
   return prepare(id, startFlow);
 }

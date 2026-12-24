@@ -1,3 +1,5 @@
+import { sandboxReference } from '../shared/brand.js';
+import { cartKey, sandboxKey } from './storage.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ChevronRight, CircleAlert, RefreshCw, Search, ShoppingBag } from 'lucide-react';
 import { money } from '../shared/catalog.js';
@@ -249,10 +251,10 @@ function OrderDetails({ row, close, busy, act, error, message, stock, products }
 
 function completeCart(row) {
   try {
-    const saved = JSON.parse(sessionStorage.getItem('sultana-sumup'));
+    const saved = JSON.parse(sessionStorage.getItem(sandboxKey));
     if (saved?.reference !== row.reference || !refundable(row.state)) return;
-    if (JSON.stringify(saved.cart) === localStorage.getItem('sultana-bolsa')) localStorage.removeItem('sultana-bolsa');
-    sessionStorage.removeItem('sultana-sumup');
+    if (JSON.stringify(saved.cart) === localStorage.getItem(cartKey)) localStorage.removeItem(cartKey);
+    sessionStorage.removeItem(sandboxKey);
   } catch {}
 }
 
@@ -287,8 +289,8 @@ export default function SandboxPanel({ data, section, reload, notify }) {
       const result = await api(path, { method: 'POST', body });
       if (['retry','decline'].includes(action) && result.checkoutUrl) {
         try {
-          const prior = JSON.parse(sessionStorage.getItem('sultana-sumup'));
-          if (prior?.reference === ref) sessionStorage.setItem('sultana-sumup', JSON.stringify({ ...prior, reference: result.reference }));
+          const prior = JSON.parse(sessionStorage.getItem(sandboxKey));
+          if (prior?.reference === ref) sessionStorage.setItem(sandboxKey, JSON.stringify({ ...prior, reference: result.reference }));
         } catch {}
         window.location.assign(result.checkoutUrl);
         return;
@@ -309,7 +311,7 @@ export default function SandboxPanel({ data, section, reload, notify }) {
   }
   useEffect(() => {
     const ref = new URLSearchParams(location.search).get('sumup');
-    if (/^SI-TEST-[A-F0-9]{16}$/.test(ref) && !submitted.current) {
+    if (sandboxReference.test(ref) && !submitted.current) {
       history.replaceState(null, '', '/admin?seccion=pedidos');
       pick(ref);
       act('refresh', {}, ref);
@@ -334,7 +336,7 @@ export default function SandboxPanel({ data, section, reload, notify }) {
         <p>Se abrirá una prueba de $11 CLP sin reserva de inventario. El importe por sí solo no garantiza el rechazo.</p>
         <p>Comprueba que SumUp muestre «Modo de prueba» y utiliza la <a className="text-link" href="https://developer.sumup.com/online-payments/testing/" target="_blank" rel="noreferrer">tarjeta ficticia de fallo de autenticación</a>.</p>
         <div className="su-return"><strong>Visa · 4012 0010 3746 1114</strong>
-          <span>Prueba Sultana · 12/30 · CVV 123</span>
+          <span>Prueba Celisa · 12/30 · CVV 123</span>
         </div>
         <p>Después vuelve a Pagos y abre el detalle para verificar o reintentar.</p>
         <ErrorText>{error}</ErrorText>

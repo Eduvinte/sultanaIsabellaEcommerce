@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { db, dataDir } from './db.js';
 
-const email = (process.env.ADMIN_EMAIL || 'admin@sultana.local').trim().toLowerCase();
+const email = (process.env.ADMIN_EMAIL || 'admin@celisa.local').trim().toLowerCase();
 const secure = process.env.SECURE_COOKIES === '1' || process.env.NODE_ENV === 'production';
 const configuredPassword = process.env.ADMIN_PASSWORD;
 const verifier = process.env.ADMIN_PASSWORD_HASH;
@@ -52,7 +52,7 @@ const attempts = new Map();
 
 const digest = token => createHash('sha256').update(token).digest('hex');
 function readToken(req) {
-  return /(?:^|;\s*)sultana_session=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+  return /(?:^|;\s*)(?:celisa|sultana)_session=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 }
 
 export function authenticated(req) {
@@ -71,7 +71,8 @@ export function login(req, res) {
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const account = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const valid = password.length <= 512 && matchesPassword(password, stored);
-  if (!valid || account !== email) {
+  const oldLocalAccount = !process.env.ADMIN_EMAIL && !secure && account === 'admin@sultana.local';
+  if (!valid || (account !== email && !oldLocalAccount)) {
     attempts.set(key, { ...previous, count: previous.count + 1 });
     return res.status(401).json({ error: 'El correo o la contraseña son incorrectos.' });
   }
@@ -79,11 +80,14 @@ export function login(req, res) {
   db.prepare('DELETE FROM sessions WHERE expires <= ?').run(now);
   const token = randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sessions VALUES (?, ?)').run(digest(token), now + expiresIn);
-  return res.cookie('sultana_session', token, { ...cookieOptions, maxAge: expiresIn }).json({ authenticated: true });
+  res.cookie('celisa_session', token, { ...cookieOptions, maxAge: expiresIn });
+  if (req.headers.cookie?.includes('sultana_session=')) res.clearCookie('sultana_session', cookieOptions);
+  return res.json({ authenticated: true });
 }
 
 export function logout(req, res) {
   const token = readToken(req);
   if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(digest(token));
-  res.clearCookie('sultana_session', cookieOptions).json({ authenticated: false });
+  res.clearCookie('sultana_session', cookieOptions);
+  res.clearCookie('celisa_session', cookieOptions).json({ authenticated: false });
 }

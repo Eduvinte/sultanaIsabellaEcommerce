@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { demoCoupon } from '../shared/brand.js';
 
 const mount = process.env.RAILWAY_VOLUME_MOUNT_PATH;
 export const dataDir = resolve(process.env.DATA_DIR || mount || 'data');
@@ -8,7 +9,9 @@ if (process.env.RAILWAY_SERVICE_ID && (!mount || resolve(mount) !== dataDir)) {
   throw new Error('Monta un volumen de Railway en DATA_DIR antes de iniciar la tienda.');
 }
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-export const db = new DatabaseSync(resolve(dataDir, 'sultana.sqlite'));
+// No renombrar una base existente ni desvincular sus archivos WAL.
+const previousFile = resolve(dataDir, 'sultana.sqlite');
+export const db = new DatabaseSync(existsSync(previousFile) ? previousFile : resolve(dataDir, 'celisa.sqlite'));
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
@@ -44,6 +47,13 @@ db.exec(`
     UNIQUE(environment, flow_order)
   );
   CREATE INDEX IF NOT EXISTS flow_pending ON flow_payments(state, environment, checked_at);
+  CREATE TABLE IF NOT EXISTS sumup_payments (
+    order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+    merchant TEXT NOT NULL, receipt TEXT NOT NULL UNIQUE,
+    checkout_id TEXT UNIQUE, checkout_url TEXT, transaction_code TEXT UNIQUE,
+    state TEXT NOT NULL DEFAULT 'Pendiente', deadline TEXT NOT NULL, checked_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS sumup_pending ON sumup_payments(state, merchant, checked_at);
   CREATE TABLE IF NOT EXISTS sumup_sandbox_orders (
     reference TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, merchant TEXT NOT NULL,
     lines TEXT NOT NULL, subtotal INTEGER NOT NULL, discount INTEGER NOT NULL, coupon TEXT,
@@ -88,12 +98,26 @@ if (process.env.DEMO_CATALOG !== '0') {
       INSERT INTO products (sku, name, category, description, price, stock, image, published)
       VALUES (?, ?, ?, ?, ?, ?, ?, 1)
     `);
-    add.run('SI-AR-001', 'Aretes Plata Martillada', 'Aretes', 'Aretes ovalados de plata 950 con textura martillada y gancho fino. La superficie irregular recoge la luz en cada movimiento.', 149000, 18, '/images/aretes.webp');
-    const necklace = add.run('SI-CL-001', 'Collar Perla Gota', 'Collares', 'Cadena fina de plata 950 con un dije de perla en forma de gota. Una pieza delicada para usar sola o con otros collares.', 179000, 14, '/images/collar.webp');
-    add.run('SI-AN-001', 'Anillo Cobre y Ámbar', 'Anillos', 'Anillo de cobre de perfil irregular con un cabujón color ámbar. El metal pulido resalta el contraste con la piedra.', 159000, 4, '/images/anillo.webp');
-    add.run('SI-PU-001', 'Pulsera Bronce Aura', 'Pulseras', 'Brazalete abierto de bronce cepillado con líneas grabadas que recorren su superficie.', 169000, 10, '/images/pulsera.webp');
+    add.run('CJ-AR-001', 'Aretes Plata Martillada', 'Aretes', 'Aretes ovalados de plata 950 con textura martillada y gancho fino. La superficie irregular recoge la luz en cada movimiento.', 149000, 18, '/images/aretes.webp');
+    const necklace = add.run('CJ-CL-001', 'Collar Perla Gota', 'Collares', 'Cadena fina de plata 950 con un dije de perla en forma de gota. Una pieza delicada para usar sola o con otros collares.', 179000, 14, '/images/collar.webp');
+    add.run('CJ-AN-001', 'Anillo Cobre y Ámbar', 'Anillos', 'Anillo de cobre de perfil irregular con un cabujón color ámbar. El metal pulido resalta el contraste con la piedra.', 159000, 4, '/images/anillo.webp');
+    add.run('CJ-PU-001', 'Pulsera Bronce Aura', 'Pulseras', 'Brazalete abierto de bronce cepillado con líneas grabadas que recorren su superficie.', 169000, 10, '/images/pulsera.webp');
     db.prepare('INSERT INTO offers (product_id, price, active) VALUES (?, ?, 1)').run(necklace.lastInsertRowid, 149000);
-    db.prepare("INSERT INTO coupons (code, kind, value, minimum, active) VALUES ('ISABELLA10', 'percent', 10, 0, 1)").run();
+    db.prepare("INSERT INTO coupons (code, kind, value, minimum, active) VALUES (?, 'percent', 10, 0, 1)").run(demoCoupon);
     db.prepare("INSERT INTO settings VALUES ('seeded', '1')").run();
   });
 }
+
+// Solo actualiza los identificadores de muestra. Las líneas históricas quedan intactas.
+transaction(() => {
+  if (db.prepare("SELECT 1 FROM settings WHERE key='celisa_brand_v1'").get()) return;
+  if (db.prepare("SELECT 1 FROM settings WHERE key='seeded'").get()) {
+    const update = db.prepare('UPDATE OR IGNORE products SET sku=? WHERE sku=? AND image=?');
+    for (const [id, photo] of [['AR','aretes'],['CL','collar'],['AN','anillo'],['PU','pulsera']]) {
+      update.run('CJ-' + id + '-001', 'SI-' + id + '-001', '/images/' + photo + '.webp');
+    }
+    db.prepare(`UPDATE OR IGNORE coupons SET code=? WHERE code='ISABELLA10'
+      AND kind='percent' AND value=10 AND minimum=0 AND max_uses IS NULL AND starts IS NULL AND ends IS NULL`).run(demoCoupon);
+  }
+  db.prepare("INSERT INTO settings VALUES ('celisa_brand_v1','1')").run();
+});

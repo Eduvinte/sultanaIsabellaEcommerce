@@ -1,3 +1,5 @@
+import { shopName, instagramUrl } from '../shared/brand.js';
+import { cartKey, paymentKey, sandboxKey } from './storage.js';
 import React, { Fragment, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Instagram, Menu, Minus, Plus, Search, ShoppingBag, Trash2 } from 'lucide-react';
 import { categories, money } from '../shared/catalog.js';
@@ -5,12 +7,9 @@ import { deliveryPrice } from '../shared/shipping.js';
 import { DeliveryChoice } from './Delivery.jsx';
 import { api, Brand, Dialog, ErrorText, Field, Star } from './ui.jsx';
 
-const instagram = 'https://www.instagram.com/sultana_isabella/';
-const cartKey = 'sultana-bolsa';
-const paymentKey = 'sultana-pago';
 
 function returnReceipt() {
-  return /^#pago=([a-f0-9]{48})$/.exec(location.hash)?.[1] || null;
+  return /^#pago=((?:sumup-)?[a-f0-9]{48})$/.exec(location.hash)?.[1] || null;
 }
 
 function readCart() {
@@ -30,6 +29,8 @@ function Price({ product, currency }) {
 }
 
 function PaymentResult({ receipt, close, paid }) {
+  const sumup = receipt.startsWith('sumup-');
+  const provider = sumup ? 'SumUp' : 'Flow';
   const [payment, setPayment] = useState(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -39,7 +40,7 @@ function PaymentResult({ receipt, close, paid }) {
     async function check() {
       setError('');
       try {
-        const data = await api('/flow/receipt', { method: 'POST', body: { receipt } });
+        const data = await api(sumup ? '/sumup/live/receipt' : '/flow/receipt', { method: 'POST', body: { receipt } });
         if (!active) return;
         setPayment(data);
         if (data.state === 'Pendiente') timer = setTimeout(check, 10000);
@@ -50,19 +51,21 @@ function PaymentResult({ receipt, close, paid }) {
     }
     check();
     return () => { active = false; clearTimeout(timer); };
-  }, [receipt, attempt, paid]);
+  }, [receipt, attempt, paid, sumup]);
 
   const success = payment?.state === 'Pagado';
   const pending = payment?.state === 'Pendiente';
-  return <Dialog title="Pago con Flow" onClose={close}>
+  return <Dialog title={'Pago con ' + provider} onClose={close}>
     <div className="cart-empty" aria-live="polite">
       {payment ? <>
         {success && <span className="success-icon"><Check /></span>}
         <h3>{success ? 'Pago confirmado' : pending ? 'Pago en verificación' : 'Pago no completado'}</h3>
         <p><strong>{payment.reference}</strong> · {money(payment.total, payment.currency)} CLP</p>
         <p>{success ? 'Gracias por tu compra. Te contactaremos para coordinar la entrega.'
-          : pending ? 'Estamos esperando la confirmación de Flow. Guarda tu referencia y evita repetir el pago.'
+          : pending ? 'Estamos esperando la confirmación de ' + provider + '. Guarda tu referencia y evita repetir el pago.'
           : 'El pedido se canceló. Puedes volver a intentarlo desde tu bolsa.'}</p>
+        {sumup && pending && payment.checkoutUrl && !error &&
+          <a className="text-link" href={payment.checkoutUrl}>Si aún no pagaste, continúa en SumUp</a>}
       </> : !error && <p>Consultando el estado de tu pago…</p>}
       <ErrorText>{error}</ErrorText>
       {error && <button className="text-link" onClick={() => setAttempt(n => n + 1)}>Verificar otra vez</button>}
@@ -71,7 +74,7 @@ function PaymentResult({ receipt, close, paid }) {
   </Dialog>;
 }
 
-function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, shipping, onPayment, onClose, onOrder, backToCatalog }) {
+function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, sumupLive, shipping, onPayment, onClose, onOrder, backToCatalog }) {
   const [selection, setDestination] = useState({ method: 'home', region: '', commune: '', recipient: '', phone: '', address: '' });
   const destination = selection.method !== 'home' && !shipping?.[selection.method]
     ? { ...selection, method: 'home' } : selection;
@@ -137,7 +140,7 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, shi
       if (!result.checkoutUrl) throw new Error('Revisa el resultado en Administración → Pagos antes de volver a intentarlo.');
       try {
         const cart = Object.fromEntries(items.map(({ id, quantity }) => [id, quantity]));
-        sessionStorage.setItem('sultana-sumup', JSON.stringify({ reference: result.reference, cart }));
+        sessionStorage.setItem(sandboxKey, JSON.stringify({ reference: result.reference, cart }));
       } catch {}
       window.location.assign(result.checkoutUrl);
     } catch (error) {
@@ -158,7 +161,7 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, shi
       const confirmation = await api('/orders', {
         method: 'POST',
         body: { ...values, items, code: applied, delivery, token: token.current, expectedTotal,
-          paymentMethod: useFlow ? 'flow' : 'manual' }
+          paymentMethod: sumupLive ? 'sumup' : useFlow ? 'flow' : 'manual' }
       });
       if (confirmation.receipt) {
         try {
@@ -195,7 +198,8 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, shi
       <button className="button" onClick={backToCatalog}>Explorar colección <ArrowRight size={17} /></button>
     </div> : <>
       {checkout ? <form className="checkout" id="checkout-form" onSubmit={submit}>
-        <p>{useFlow ? 'Te llevaremos a Flow para pagar. Te contactaremos para coordinar la entrega.'
+        <p>{sumupLive ? 'Pagarás en SumUp y volverás a ' + shopName + ' para ver la confirmación de tu compra.'
+          : useFlow ? 'Te llevaremos a Flow para pagar. Te contactaremos para coordinar la entrega.'
           : 'Deja tus datos para que la tienda pueda contactarte y confirmar el pedido.'}</p>
         {canPay && <Field label="Forma de pago"><select value={method} onChange={event => setMethod(event.target.value)} disabled={busy}>
           <option value="flow">Pagar en línea con Flow</option>
@@ -249,7 +253,7 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, shi
           <p className="preview-note">Estos precios son de muestra. Pronto podrás hacer tu pedido.</p>
           <button className="button" onClick={backToCatalog}>Seguir explorando <ArrowRight size={17} /></button>
         </> : checkout ? <>
-          <button className="button" form="checkout-form" disabled={busy || unavailable || needsDestination}>{busy ? 'Registrando…' : useFlow ? 'Pagar con Flow' : 'Confirmar pedido'} <ArrowRight size={17} /></button>
+          <button className="button" form="checkout-form" disabled={busy || unavailable || needsDestination}>{busy ? 'Registrando…' : sumupLive ? 'Pagar con SumUp' : useFlow ? 'Pagar con Flow' : 'Confirmar pedido'} <ArrowRight size={17} /></button>
           <button className="text-link return-link" onClick={() => { setCheckout(false); setError(''); }} disabled={busy}>Volver a la bolsa</button>
         </> : <button className="button" disabled={busy || unavailable || needsDestination} onClick={() => { setError(''); setCheckout(true); }}>Continuar al pedido <ArrowRight size={17} /></button>}
       </div>
@@ -322,7 +326,7 @@ export default function Store() {
     <div className="announcement"><Star /> {catalog.preview ? 'Colección de muestra' : 'Joyas para celebrarte'} <Star /></div>
     <header className="store-header shell">
       <button className="icon-button mobile-menu" aria-label="Menú" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Menu /></button>
-      <a className="brand-link" href="/" aria-label="Sultana Isabella, inicio"><Brand /></a>
+      <a className="brand-link" href="/" aria-label={shopName + ', inicio'}><Brand /></a>
       <nav className={menuOpen ? 'store-nav open' : 'store-nav'} aria-label="Tienda">
         <a href="/" aria-current={!offers ? 'page' : undefined}>Inicio</a>
         <button onClick={() => goToCollection()}>Colección</button>
@@ -373,8 +377,8 @@ export default function Store() {
       </section>
     </main>
     <footer className="store-footer">
-      <div className="shell footer-content"><a href="/" aria-label="Sultana Isabella, inicio"><Brand /></a>
-        <a className="text-link" href={instagram} target="_blank" rel="noreferrer"><Instagram size={17} /> @sultana_isabella</a>
+      <div className="shell footer-content"><a href="/" aria-label={shopName + ', inicio'}><Brand /></a>
+        <a className="text-link" href={instagramUrl} target="_blank" rel="noreferrer"><Instagram size={17} /> Instagram</a>
         <a href="/admin">Administración</a></div>
     </footer>
     {selected && <Dialog title={selected.name} onClose={() => setPanel(null)}>
@@ -395,8 +399,8 @@ export default function Store() {
       refresh();
     }} />}
     {panel === 'cart' && <Cart lines={lines} change={change} currency={catalog.currency} flowEnabled={catalog.flowEnabled} preview={catalog.preview}
-      sumupSandbox={catalog.sumupSandbox} shipping={catalog.shipping}
-      onPayment={key => { setPanel(null); setReceipt(key); }}
+      sumupSandbox={catalog.sumupSandbox} sumupLive={catalog.sumupLive} shipping={catalog.shipping}
+      onPayment={key => { history.replaceState(null, '', '/#pago=' + key); setPanel(null); setReceipt(key); }}
       onClose={() => setPanel(null)}
       backToCatalog={() => { setPanel(null); goToCollection(); }}
       onOrder={async (clear = true) => { if (clear) setCart({}); await refresh(); }} />}

@@ -1,4 +1,4 @@
-# Sultana Isabella
+# Celisa Joyas
 
 Tienda de joyas en español y panel administrativo. El catálogo, las imágenes que se suben al panel, las promociones y los pedidos se guardan en SQLite.
 
@@ -17,15 +17,29 @@ npm run dev
 
 ## Probar la tienda
 
-El catálogo inicial contiene cuatro piezas de demostración con fotos generadas y precios en MXN. Hay una oferta en el collar y el código de prueba `ISABELLA10` descuenta 10 % de la bolsa. El precio de oferta se aplica primero. El código se calcula sobre el subtotal resultante.
+El catálogo inicial contiene cuatro piezas de demostración con fotos generadas. La moneda local predeterminada es MXN y el servicio de Chile utiliza CLP. Hay una oferta en el collar y el código de prueba `CELISA10` descuenta 10 % de la bolsa. El precio de oferta se aplica primero. El código se calcula sobre el subtotal resultante.
 
-La selección y los materiales se inspiraron en el [perfil de Sultana Isabella](https://www.instagram.com/sultana_isabella/). Las imágenes de `public/images/` se crearon con ImageGen. La portada combina un fondo verde jade con un arete de plata martillada, un anillo de cobre y una perla. Las cuatro fotografías de producto usan piedra clara y seda rosa.
+El enlace de la tienda se mantiene en el [Instagram actual](https://www.instagram.com/sultana_isabella/). Las imágenes de `public/images/` se crearon con ImageGen. La portada combina un fondo verde jade con un arete de plata martillada, un anillo de cobre y una perla. Las cuatro fotografías de producto usan piedra clara y seda rosa.
 
 - **Productos** permite crear, editar, publicar, ocultar y eliminar piezas, además de subir fotos JPG, PNG o WebP.
 - **Inventario** aplica aumentos o reducciones al stock actual. Las piezas agotadas permanecen visibles si siguen publicadas.
 - **Ofertas** fija un precio especial por producto, con fechas opcionales.
 - **Códigos promocionales** admite importes fijos o porcentajes, compra mínima, fechas y límite de usos.
-- **Pedidos** registra los datos de contacto y las piezas. Un pedido pendiente reserva inventario y consume un uso del código. Cancelarlo devuelve las unidades y libera el uso. Puedes coordinar el pago manualmente o activar Flow. La tienda coordina el envío con el cliente.
+- **Pedidos** registra los datos de contacto, las piezas y la entrega. Un pedido pendiente reserva inventario y consume un uso del código. Cancelarlo devuelve las unidades y libera el uso. Con SumUp activo, el proveedor confirma el pago.
+
+## SumUp para clientes en Chile
+
+La configuración inicial es de vista previa. Mantén `STORE_PREVIEW=1`, `SUMUP_LIVE_ENABLED=0` y `FLOW_ENABLED=0` mientras preparas el catálogo. Las pruebas de administración se configuran por separado. Ejecuta `npm test` para comprobar el proceso con respuestas simuladas.
+
+1. Guarda `SUMUP_LIVE_API_KEY` y `SUMUP_LIVE_MERCHANT_CODE` del comercio chileno como variables privadas del servidor. Reemplaza cualquier clave compartida antes de abrir ventas. Comprueba que el comercio admite pagos en línea.
+2. Revisa precios, inventario, cupones, tarifas y respaldo. Configura `CURRENCY=CLP` y `PUBLIC_ORIGIN` con el origen HTTPS exacto sin barra final.
+3. Solo al abrir ventas, despliega juntos `SUMUP_ENV=production`, `SUMUP_LIVE_ENABLED=1`, `SUMUP_SANDBOX_ENABLED=0`, `STORE_PREVIEW=0` y `FLOW_ENABLED=0`. El servidor mantiene la vista previa si se solicita producción con una configuración incompleta. Evita cambiar las credenciales de comercio o pausar el servicio con cobros pendientes de verificar.
+
+La tienda reserva inventario, calcula el importe en pesos con descuento y entrega, verifica el perfil de comercio y solicita una [página de pago de SumUp](https://developer.sumup.com/online-payments/checkouts/hosted-checkout/). El cliente regresa al comprobante privado de la tienda. El servidor usa `/api/sumup/live/webhook` para recibir [avisos de estado](https://developer.sumup.com/online-payments/webhooks/) y contrasta el pedido y la transacción con la API antes de confirmarlos.
+
+Si se pierde una respuesta, se busca el cobro por referencia. Un intento fallido puede reintentarse en el mismo enlace. Un vencimiento confirmado libera la reserva. Consulta **Pedidos → Verificar pago en SumUp** ante una discrepancia y revisa el panel del comercio antes de repetir cualquier operación. Las devoluciones y contracargos de producción se gestionan en SumUp, sin reposición automática. Los controles de devolución del simulador corresponden solo a Sandbox.
+
+Al actualizar a Celisa Joyas se conserva el archivo SQLite del volumen existente. Las instalaciones nuevas crean `celisa.sqlite`. Las referencias nuevas empiezan por `CJ-`. La migración conserva el historial de pedidos, las bolsas guardadas, el acceso de administración y los enlaces anteriores.
 
 ## Pagos con Flow en Chile
 
@@ -80,7 +94,7 @@ Para joyas, CorreosChile exige el envío como valor declarado. Revisa las [condi
 
 ## Compras de prueba con SumUp
 
-Esta integración solo admite Sandbox. En las variables privadas del servicio configura `SUMUP_API_KEY` y `SUMUP_MERCHANT_CODE` del comercio de prueba. Define `SUMUP_ENV=sandbox`, `SUMUP_SANDBOX_ENABLED=1`, `STORE_PREVIEW=1`, `FLOW_ENABLED=0`, `CURRENCY=CLP` y `PUBLIC_ORIGIN` con el origen HTTPS sin barra final. La clave se usa solo en el servidor. Antes de crear cada pago, el servidor consulta a SumUp y exige que coincidan el comercio y la moneda y que `sandbox` sea verdadero.
+En las variables privadas del servicio configura `SUMUP_API_KEY` y `SUMUP_MERCHANT_CODE` del comercio de prueba. Define `SUMUP_ENV=sandbox`, `SUMUP_SANDBOX_ENABLED=1`, `SUMUP_LIVE_ENABLED=0`, `STORE_PREVIEW=1`, `FLOW_ENABLED=0`, `CURRENCY=CLP` y `PUBLIC_ORIGIN` con el origen HTTPS sin barra final. La clave se usa solo en el servidor. Antes de crear cada pago, el servidor consulta a SumUp y exige que coincidan el comercio y la moneda y que `sandbox` sea verdadero.
 
 1. Entra en `/admin?seccion=pedidos` y selecciona **Probar compra**. Solo la sesión de administración permite iniciar una prueba.
 2. Agrega una pieza, aplica un cupón si corresponde, elige la entrega y pulsa **Probar con SumUp**. Usa únicamente una [tarjeta ficticia de SumUp](https://developer.sumup.com/online-payments/testing/) en la [página de pago alojada por SumUp](https://developer.sumup.com/online-payments/checkouts/hosted-checkout/).
@@ -96,7 +110,7 @@ Esta integración solo admite Sandbox. En las variables privadas del servicio co
 
 El servidor revisa hasta 15 operaciones vencidas por ciclo de un minuto. Consulta las pendientes cada minuto, los rechazos cada cinco minutos y las ventas confirmadas cada seis horas. Después del primer cobro consulta la transacción directamente para reconocer devoluciones externas y contracargos. Si una respuesta de creación se pierde, intenta recuperar el pago por referencia. Si se interrumpe un reembolso, conserva el bloqueo de envío y vuelve a consultar el movimiento. Si persiste «Por confirmar», revisa el historial en SumUp antes de cualquier otra acción. No repitas el reembolso por otra vía sin comprobar el resultado.
 
-Los datos se conservan en las tablas `sumup_*` del mismo volumen SQLite. Para ocultar la función y detener la conciliación establece `SUMUP_SANDBOX_ENABLED=0`. La integración también se deshabilita al salir de la vista previa. El servicio no incluye cobros de producción con SumUp.
+Los datos de prueba se conservan separados de los pedidos de clientes en el mismo volumen SQLite. Para ocultar las pruebas y detener la conciliación de Sandbox establece `SUMUP_SANDBOX_ENABLED=0`. Sandbox también se deshabilita al salir de la vista previa.
 
 ## Configuración
 

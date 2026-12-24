@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { regions, communes } from '../shared/chile.js';
 import { deliveryPrice, deliveryTotal } from '../shared/shipping.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'si-ship-'));
+const dir = mkdtempSync(join(tmpdir(), 'cj-ship-'));
 Object.assign(process.env, { DATA_DIR: dir, DEMO_CATALOG: '1', CURRENCY: 'CLP', RAILWAY_SERVICE_ID: '',
   STORE_PREVIEW: '0', FLOW_ENABLED: '0', FLOW_API_KEY: '', FLOW_SECRET_KEY: '' });
 const { db } = await import('../server/db.js');
@@ -16,7 +16,7 @@ const { shippingSettings, saveShippingSettings, saveOrderDispatch } = await impo
 test.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 test.beforeEach(() => db.prepare("DELETE FROM settings WHERE key='shipping_clp'").run());
 const delivery = { method: 'home', commune: '13101', address: 'Test 123', recipient: 'Prueba', phone: '+56 9 1234 5678' };
-const cart = { items: [{ id: 1, quantity: 1 }], code: 'ISABELLA10', delivery };
+const cart = { items: [{ id: 1, quantity: 1 }], code: 'CELISA10', delivery };
 const purchase = () => ({ ...cart, token: randomUUID(), name: 'Prueba', email: 'test@example.test', expectedTotal: 446100 });
 
 test('las 346 comunas se calculan por región y coinciden con las muestras desde Colina', () => {

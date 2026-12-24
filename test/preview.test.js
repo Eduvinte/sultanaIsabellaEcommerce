@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 
 test('vista previa de Railway con volumen, cupones y panel protegido', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'sultana-preview-'));
+  const dir = mkdtempSync(join(tmpdir(), 'celisa-preview-'));
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   delete process.env.ADMIN_PASSWORD;
   delete process.env.ADMIN_PASSWORD_HASH;
@@ -33,13 +33,16 @@ test('vista previa de Railway con volumen, cupones y panel protegido', async t =
   assert.equal((await fetch(base + '/health')).status, 200);
   const catalog = await (await fetch(base + '/catalog')).json();
   assert.equal(catalog.preview, true);
+  assert.equal(catalog.sumupLive, false);
+  assert.equal((await post('/sumup/live/receipt', {})).status, 403);
+  assert.equal((await post('/sumup/live/webhook', {})).status, 403);
   assert.equal(catalog.flowEnabled, false);
   assert.equal(catalog.shipping.rates['13'], 3120);
   const update = (body, cookie = '') => fetch(base + '/admin/shipping', {
     method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body)
   });
   assert.equal((await update(catalog.shipping)).status, 401);
-  const basket = { items: [{ id: 2, quantity: 1 }], code: 'ISABELLA10' };
+  const basket = { items: [{ id: 2, quantity: 1 }], code: 'CELISA10' };
   assert.equal((await (await post('/quote', basket)).json()).total, 134100);
   assert.equal((await post('/orders', basket)).status, 403);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 0);

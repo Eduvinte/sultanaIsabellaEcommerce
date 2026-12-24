@@ -1,3 +1,4 @@
+import { shopName } from '../shared/brand.js';
 import { createHmac } from 'node:crypto';
 import { isIP } from 'node:net';
 
@@ -57,7 +58,7 @@ export async function checkCredentials() {
 export async function createPayment({ reference, email, total }) {
   if (!enabled || !Number.isSafeInteger(total / 100) || total <= 0) throw new FlowError();
   const data = await request('/payment/create', {
-    commerceOrder: reference, subject: 'Sultana Isabella · ' + reference,
+    commerceOrder: reference, subject: shopName + ' · ' + reference,
     amount: total / 100, currency: 'CLP', email, timeout: 1800,
     urlConfirmation: origin + '/api/flow/confirm', urlReturn: origin + '/api/flow/return'
   }, true);

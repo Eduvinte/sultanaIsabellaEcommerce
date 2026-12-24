@@ -1,3 +1,4 @@
+import { shopPrefix } from '../shared/brand.js';
 import { integer, reject, text } from './validation.js';
 import { priceDelivery, sameDelivery, shippingSettings, unpackDelivery } from './shipping.js';
 export { integer, reject, text } from './validation.js';
@@ -5,9 +6,10 @@ import { randomBytes } from 'node:crypto';
 import { categories } from '../shared/catalog.js';
 import { db, transaction } from './db.js';
 import { enabled as flowEnabled, environment } from './flow.js';
+import { liveMerchant, liveRequested, sumupLive } from './sumup-config.js';
 
 const currency = process.env.CURRENCY || 'MXN';
-const preview = process.env.STORE_PREVIEW === '1';
+const preview = process.env.STORE_PREVIEW === '1' || (liveRequested && !sumupLive);
 const maxAmount = 100_000_000;
 new Intl.NumberFormat('es', { style: 'currency', currency }).format(1);
 
@@ -45,6 +47,7 @@ export function catalog() {
   return {
     currency,
     preview,
+    sumupLive,
     shipping: shippingSettings(),
     flowEnabled: flowEnabled && !preview,
     products: listProducts.all().filter(p => p.published).map(p => {
@@ -57,14 +60,18 @@ export function catalog() {
 export function adminData() {
   return {
     currency,
+    preview,
+    sumupLive,
     shipping: shippingSettings(),
     flowEnabled,
     products: listProducts.all(),
     offers: db.prepare('SELECT * FROM offers ORDER BY id DESC').all().map(row => ({ ...row, live: isLive(row) })),
     coupons: db.prepare('SELECT * FROM coupons ORDER BY id DESC').all().map(row => ({ ...row, live: isLive(row) })),
     orders: db.prepare(`
-      SELECT o.*, f.state AS payment_state, f.flow_order, f.environment
-      FROM orders o LEFT JOIN flow_payments f ON f.order_id = o.id ORDER BY o.id DESC
+      SELECT o.*, COALESCE(s.state, f.state) AS payment_state, f.flow_order, f.environment,
+        s.order_id IS NOT NULL AS sumup_payment, s.transaction_code AS sumup_code
+      FROM orders o LEFT JOIN flow_payments f ON f.order_id = o.id
+      LEFT JOIN sumup_payments s ON s.order_id = o.id ORDER BY o.id DESC
     `).all().map(({ token, lines, ...row }) => ({ ...row, ...unpackDelivery(row), lines: JSON.parse(lines) }))
   };
 }
@@ -197,6 +204,9 @@ export function quote(body, checkout = false) {
 
 export function order(body) {
   if (preview) reject('La tienda está en vista previa. Aún no recibimos pedidos.', 403);
+  if (sumupLive ? body.paymentMethod !== 'sumup' : body.paymentMethod && !['manual', 'flow'].includes(body.paymentMethod)) {
+    reject('Medio de pago inválido.');
+  }
   const token = text(body.token, 'Identificador', 100);
   if (!/^[a-f0-9-]{36}$/i.test(token)) reject('Vuelve a abrir la bolsa para continuar.');
   const name = text(body.name, 'Nombre', 120);
@@ -208,13 +218,25 @@ export function order(body) {
     const existing = db.prepare('SELECT * FROM orders WHERE token = ?').get(token);
     if (existing) {
       if (!sameDelivery(existing, body.delivery)) reject('La entrega cambió. Revisa el pedido anterior.', 409);
+      const live = db.prepare('SELECT merchant FROM sumup_payments WHERE order_id=?').get(existing.id);
+      if (live || sumupLive) {
+        const lines = JSON.parse(existing.lines);
+        if (!sumupLive || live?.merchant !== liveMerchant || existing.email !== email || existing.name !== name ||
+          existing.phone !== phone || existing.notes !== notes || (existing.coupon_code || '') !== text(body.code, 'Código', 32, false).toUpperCase() ||
+          body.expectedTotal !== existing.subtotal - existing.discount + existing.shipping_fee ||
+          !Array.isArray(body.items) || lines.length !== body.items.length ||
+          lines.some(({ id, quantity }, i) => id !== body.items[i]?.id || quantity !== body.items[i]?.quantity)) {
+          reject('Este identificador corresponde a otro pedido.', 409);
+        }
+        return { id: existing.id, startSumup: false };
+      }
       return { id: existing.id, reference: existing.reference, currency: existing.currency,
         total: existing.subtotal - existing.discount + existing.shipping_fee };
     }
     const priced = quote(body, true);
     if (body.expectedTotal !== priced.total) reject('El total cambió. Revisa la bolsa y vuelve a confirmar.', 409);
-    if (body.paymentMethod && !['manual', 'flow'].includes(body.paymentMethod)) reject('Medio de pago inválido.');
-    const reference = 'SI-' + randomBytes(6).toString('hex').toUpperCase();
+    if (sumupLive && (priced.total <= 0 || !Number.isSafeInteger(priced.total / 100))) reject('El total debe ser mayor a cero en pesos enteros.');
+    const reference = shopPrefix + '-' + randomBytes(6).toString('hex').toUpperCase();
     for (const row of priced.lines) {
       db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').run(row.quantity, row.id);
     }
@@ -227,6 +249,12 @@ export function order(body) {
     const id = Number(result.lastInsertRowid);
     if (priced.delivery) db.prepare('UPDATE orders SET delivery=?, shipping_fee=? WHERE id=?')
       .run(JSON.stringify(priced.delivery), priced.delivery.fee, id);
+    if (sumupLive) {
+      const deadline = new Date(Date.now() + 30 * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      db.prepare('INSERT INTO sumup_payments (order_id, merchant, receipt, deadline, checked_at) VALUES (?,?,?,?,?)')
+        .run(id, liveMerchant, 'sumup-' + randomBytes(24).toString('hex'), deadline, Date.now());
+      return { id, startSumup: true };
+    }
     const startFlow = body.paymentMethod === 'flow';
     if (startFlow) reservePayment(id);
     return { id, reference, total: priced.total, currency: priced.currency, startFlow };
@@ -244,7 +272,8 @@ const transitions = {
 export function reservePayment(id) {
   const current = requireRow('orders', id);
   const total = current.subtotal - current.discount + current.shipping_fee;
-  if (!flowEnabled || current.status !== 'Pendiente' || current.currency !== 'CLP'
+  if (preview || !flowEnabled || db.prepare('SELECT 1 FROM sumup_payments WHERE order_id=?').get(id)
+    || current.status !== 'Pendiente' || current.currency !== 'CLP'
     || total <= 0 || !Number.isSafeInteger(total / 100)) reject('Este pedido no está disponible para pago con Flow.', 409);
   db.prepare('INSERT INTO flow_payments (order_id, environment, receipt, checked_at) VALUES (?, ?, ?, ?)')
     .run(id, environment, randomBytes(24).toString('hex'), Date.now());
@@ -265,11 +294,21 @@ function changeStatus(id, status) {
 
 export function setOrderStatus(id, status) {
   transaction(() => {
+    const live = db.prepare('SELECT state FROM sumup_payments WHERE order_id = ?').get(id);
+    if (live && !(live.state === 'Pagado' && status === 'Entregado')) reject('El estado de pago se verifica con SumUp.', 409);
     const payment = db.prepare('SELECT state FROM flow_payments WHERE order_id = ?').get(id);
     if (payment && !(payment.state === 'Pagado' && status === 'Entregado')) {
       reject('El estado de pago se verifica con Flow.', 409);
     }
     changeStatus(id, status);
+  });
+}
+
+export function settleSumup(id, state, code = null) {
+  transaction(() => {
+    const updated = db.prepare(`UPDATE sumup_payments SET state=?, transaction_code=?, checked_at=?
+      WHERE order_id=? AND state='Pendiente' AND merchant=?`).run(state, code, Date.now(), id, liveMerchant);
+    if (updated.changes) changeStatus(id, state === 'Pagado' ? 'Confirmado' : 'Cancelado');
   });
 }
 

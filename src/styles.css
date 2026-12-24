@@ -60,11 +60,11 @@ svg { flex-shrink: 0; stroke-width: 1.65; vertical-align: middle; }
 .brand { display: inline-flex; align-items: center; gap: clamp(10px, 1.5vw, 24px); white-space: nowrap; text-align: center; }
 .brand .star { width: 23px; height: 23px; }
 .brand strong { display: block; font: 500 clamp(26px, 2.4vw, 37px)/.96 var(--serif); letter-spacing: -.035em; }
-.brand small { display: block; margin-top: 6px; font-size: 14px; font-weight: 600; letter-spacing: .39em; padding-left: .39em; }
+.brand small { display: block; margin-top: 7px; font-size: 13px; font-weight: 600; letter-spacing: .53em; padding-left: .53em; }
 .brand-stacked { flex-direction: column; gap: 15px; }
 .brand-stacked .star { width: 37px; height: 37px; color: var(--mint); }
 .brand-stacked strong, .brand-stacked small { font: 500 27px/1.35 var(--serif); letter-spacing: .2em; padding-left: .2em; }
-.brand-stacked small { margin-top: 0; }
+.brand-stacked small { margin-top: 6px; font: 550 13px/1.3 var(--sans, sans-serif); letter-spacing: .58em; padding-left: .58em; }
 
 .announcement {
   min-height: 36px; display: flex; justify-content: center; align-items: center; gap: clamp(15px, 2vw, 32px);

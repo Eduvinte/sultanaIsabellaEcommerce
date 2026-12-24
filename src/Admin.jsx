@@ -1,3 +1,4 @@
+import { shopName } from '../shared/brand.js';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Box, ClipboardList, CreditCard, Activity, Undo2, ExternalLink, LogOut, Pencil, Search, ShoppingBag, Tag, Ticket, Trash2, Truck } from 'lucide-react';
 import { deliveryTotal } from '../shared/shipping.js';
@@ -102,7 +103,7 @@ function OrderTable({ rows, select }) {
   return <div className="table-panel">
     <Table headers={['Pedido', 'Cliente', 'Fecha', 'Total', 'Estado', 'Acciones']} empty="Aún no hay pedidos.">
       {rows.map(row => <tr key={row.id}>
-        <td><strong>{row.reference}</strong>{row.payment_state && <small>Flow · {row.payment_state}</small>}</td><td>{row.name}</td><td>{dateOnly(row.created)}</td>
+        <td><strong>{row.reference}</strong>{row.payment_state && <small>{row.sumup_payment ? 'SumUp' : 'Flow'} · {row.payment_state}</small>}</td><td>{row.name}</td><td>{dateOnly(row.created)}</td>
         <td>{money(deliveryTotal(row), row.currency)}</td>
         <td><Badge tone={row.status === 'Cancelado' ? 'red' : row.status === 'Pendiente' ? 'amber' : 'green'}>{row.status}</Badge></td>
         <td><button className="button secondary compact" onClick={() => select(row)}>Ver pedido</button></td>
@@ -213,7 +214,7 @@ export default function Admin() {
   const close = () => setModal(null);
   return <div className="admin-shell">
     <aside className="admin-sidebar">
-      <a className="admin-brand" href="/" aria-label="Sultana Isabella, tienda"><Brand stacked /></a>
+      <a className="admin-brand" href="/" aria-label={shopName + ', tienda'}><Brand stacked /></a>
       <nav aria-label="Administración">
         {sections.filter(s => s.id === 'despachos' ? data?.shipping : !s.sandbox || data?.sumupSandbox).map(({ id, title, icon: Icon }) => <button key={id} aria-current={active === id ? 'page' : undefined} onClick={() => { setActive(id); setNotice(''); history.replaceState(null, '', '/admin?seccion=' + (id === 'orders' ? 'pedidos' : id)); }}><Icon /> {title}</button>)}
       </nav>
@@ -250,7 +251,8 @@ export default function Admin() {
         {section.sandbox && !data.sumupSandbox && <p className="notice">SumUp Sandbox está desactivado.</p>}
         {active === 'orders' && <>
           {data.preview ? <p className="notice">Vista previa · La tienda no recibe pedidos reales.</p>
-            : data.currency === 'CLP' && !data.flowEnabled && <p className="notice">Flow está desactivado. Los pedidos nuevos se confirman manualmente.</p>}
+            : data.sumupLive ? <p className="notice">Cobros reales en CLP · SumUp confirma los pagos.</p>
+            : data.currency === 'CLP' && !data.flowEnabled && <p className="notice">Los pedidos nuevos se confirman manualmente.</p>}
           <OrderTable rows={data.orders} select={row => setModal({ type: 'order', row })} />
         </>}
         {modal?.type === 'edit' && <Editor resource={active} row={modal.row} data={data} close={close} complete={complete} />}

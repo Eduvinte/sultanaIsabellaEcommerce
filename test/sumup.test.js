@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 test('SumUp solo en vista previa, con sesión administrativa y comercio Sandbox verificado', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'sultana-sumup-'));
+  const dir = mkdtempSync(join(tmpdir(), 'celisa-sumup-'));
   const merchant = 'MTEST001';
   const origin = 'https://tienda.example.test';
   const email = 'admin@example.test', password = randomUUID();
@@ -56,7 +56,7 @@ test('SumUp solo en vista previa, con sesión administrativa y comercio Sandbox 
   });
 
   const path = '/admin/sumup/checkouts';
-  const basket = { delivery: { method: 'pickup' }, items: [{ id: 2, quantity: 1 }], code: 'ISABELLA10', expectedTotal: 134100, token: randomUUID() };
+  const basket = { delivery: { method: 'pickup' }, items: [{ id: 2, quantity: 1 }], code: 'CELISA10', expectedTotal: 134100, token: randomUUID() };
   const hook = '/sumup/webhook';
   const event = { id, event_type: 'CHECKOUT_STATUS_CHANGED', status: 'PAID' };
   assert.equal((await get('/catalog')).sumupSandbox, false);
@@ -80,6 +80,8 @@ test('SumUp solo en vista previa, con sesión administrativa y comercio Sandbox 
   const created = await post(path, basket);
   assert.equal(created.status, 201);
   const order = await created.json();
+  assert.match(order.reference, /^CJ-TEST-/);
+  assert.match(posts[0].description, /Celisa Joyas/);
   assert.equal(order.checkoutUrl, url);
   assert.equal(order.state, 'PENDING');
   assert.equal((await (await post(path, basket)).json()).reference, order.reference);

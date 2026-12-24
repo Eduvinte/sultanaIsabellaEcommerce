@@ -1,3 +1,4 @@
+import { shopName } from '../shared/brand.js';
 import express from 'express';
 import sharp from 'sharp';
 import { randomBytes } from 'node:crypto';
@@ -11,6 +12,7 @@ import {
   sandboxAction, reconcileSandbox
 } from './sumup.js';
 import { allocations, history } from './sandbox-ledger.js';
+import { liveReceipt, liveWebhook, reconcileLive, refreshLive } from './sumup-live.js';
 import { saveOrderDispatch, saveShippingSettings } from './shipping.js';
 import { adminLink, callback, placeOrder, receipt, reconcile, refreshPayment } from './payments.js';
 import {
@@ -47,6 +49,10 @@ app.post('/api/sumup/webhook', express.json({ limit: '8kb' }), async (req, res) 
   await sumupWebhook(req.body);
   res.sendStatus(200);
 });
+app.post('/api/sumup/live/webhook', express.json({ limit: '8kb' }), async (req, res) => {
+  await liveWebhook(req.body);
+  res.sendStatus(200);
+});
 app.use('/api', (req, res, next) => {
   if (!['GET', 'HEAD'].includes(req.method)) {
     const origin = req.headers.origin;
@@ -68,6 +74,7 @@ app.get('/api/catalog', (req, res) => res.json({ ...catalog(), sumupSandbox: san
 app.post('/api/quote', (req, res) => res.json(quote(req.body || {})));
 app.post('/api/orders', async (req, res) => res.status(201).json(await placeOrder(req.body || {})));
 app.post('/api/flow/receipt', (req, res) => res.json(receipt(req.body?.receipt)));
+app.post('/api/sumup/live/receipt', async (req, res) => res.json(await liveReceipt(req.body?.receipt)));
 app.get('/api/session', (req, res) => res.json({ authenticated: authenticated(req) }));
 app.post('/api/login', login);
 app.post('/api/logout', logout);
@@ -77,7 +84,7 @@ app.use('/api/admin', (req, _res, next) => {
   next();
 });
 app.get('/api/admin', (_req, res) => res.json({
-  ...adminData(), preview: process.env.STORE_PREVIEW === '1',
+  ...adminData(),
   sumupSandbox: sandboxEnabled, sandboxOrders: sandboxEnabled ? sandboxOrders() : [],
   sandboxStock: sandboxEnabled ? Object.fromEntries(allocations().stock) : {}
 }));
@@ -117,6 +124,10 @@ app.patch('/api/admin/orders/:id', (req, res) => {
 });
 app.post('/api/admin/orders/:id/flow', async (req, res) => res.json(await adminLink(idOf(req))));
 app.post('/api/admin/orders/:id/flow/refresh', async (req, res) => res.json(await refreshPayment(idOf(req))));
+app.post('/api/admin/orders/:id/sumup/refresh', async (req, res) => {
+  const { state } = await refreshLive(idOf(req));
+  res.json({ state });
+});
 app.post('/api/admin/images', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length) reject('Selecciona una imagen JPG, PNG o WebP.');
   let image;
@@ -161,9 +172,9 @@ app.use((error, _req, res, _next) => {
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 5173);
 if (import.meta.main) {
-  server.listen(port, host, () => console.log(`Sultana Isabella · http://${host}:${port}`));
+  server.listen(port, host, () => console.log(`${shopName} · http://${host}:${port}`));
   const repeat = () => setTimeout(() => {
-    Promise.all([reconcile(), reconcileSandbox()]).catch(() => console.warn('No se pudo revisar la cola de pagos.')).finally(repeat);
+    Promise.all([reconcile(), reconcileSandbox(), reconcileLive()]).catch(() => console.warn('No se pudo revisar la cola de pagos.')).finally(repeat);
   }, 60_000).unref();
   repeat();
 }

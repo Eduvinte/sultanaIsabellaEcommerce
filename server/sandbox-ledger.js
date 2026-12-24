@@ -1,3 +1,5 @@
+import { uuid } from './sumup-client.js';
+import { shopName } from '../shared/brand.js';
 import { db, transaction } from './db.js';
 import { integer, reject, text } from './commerce.js';
 import { lineRefund, openReturn, refundable, shipments, states } from '../shared/sandbox.js';
@@ -33,7 +35,7 @@ db.exec(`
 
 export const now = () => new Date().toISOString();
 export const admin = process.env.ADMIN_EMAIL || 'Administración';
-export const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+
 const select = 'SELECT o.*,s.* FROM sumup_sandbox_orders o JOIN sumup_operations s USING(reference)';
 export function read(ref) {
   const row = db.prepare(select + ' WHERE o.reference=? AND o.merchant=?').get(ref, process.env.SUMUP_MERCHANT_CODE);
@@ -44,7 +46,7 @@ export const total = row => row.subtotal - row.discount + row.shipping_fee;
 const requests = ref => db.prepare('SELECT * FROM sumup_returns WHERE reference=? ORDER BY rowid DESC').all(ref);
 
 export function log(ref, kind, message, actor = 'Sistema', preview = false) {
-  const mail = preview ? 'Sultana Isabella · Prueba ' + ref + '\n\n' + message +
+  const mail = preview ? shopName + ' · Prueba ' + ref + '\n\n' + message +
     '\n\nSimulación de compra. No se movió dinero real.' : null;
   db.prepare('INSERT INTO sumup_activity(reference,kind,message,actor,created,mail) VALUES (?,?,?,?,?,?)')
     .run(ref, kind, message, actor, now(), mail);

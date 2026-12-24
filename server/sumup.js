@@ -1,3 +1,5 @@
+import { hostedUrl, sumupRequest, SumUpError, uuid } from './sumup-client.js';
+import { shopName, shopPrefix } from '../shared/brand.js';
 import { randomBytes } from 'node:crypto';
 import { db, transaction } from './db.js';
 import { quote, reject } from './commerce.js';
@@ -5,7 +7,7 @@ import { sameDelivery, unpackDelivery } from './shipping.js';
 
 import {
   admin, canReserve, changePayment, decideReturn, details, log, markSending, now, read,
-  recordSubmission, requestReturn, ship, editDispatch, total, uuid
+  recordSubmission, requestReturn, ship, editDispatch, total
 } from './sandbox-ledger.js';
 export { sandboxOrders } from './sandbox-ledger.js';
 
@@ -18,32 +20,15 @@ export const sandboxEnabled = Boolean(
 );
 
 const states = ['PENDING', 'PAID', 'FAILED', 'EXPIRED'];
-export class SumUpError extends Error {}
+export { SumUpError };
 
 function available() {
   if (!sandboxEnabled) reject('Las pruebas de SumUp están desactivadas.', 403);
 }
 
-async function sumup(path, body, method = body ? 'POST' : 'GET') {
+async function sumup(path, body, method) {
   available();
-  let response;
-  try {
-    response = await fetch('https://api.sumup.com' + path, {
-      method,
-      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000)
-    });
-    if (response.ok) {
-      if (method === 'POST' && path.endsWith('/refunds')) return;
-      return await response.json();
-    }
-  } catch {
-    // Los errores de red y las respuestas del proveedor no se exponen al navegador.
-  }
-  const status = response?.status;
-  const message = status && status >= 400 ? 'SumUp rechazó la consulta (' + status + ').' : 'SumUp no respondió a tiempo.';
-  throw Object.assign(new SumUpError(message), { http: status });
+  return sumupRequest(key, path, body, method);
 }
 
 // SumUp comparte la URL de su API entre pruebas y producción.
@@ -86,14 +71,6 @@ function problem(ref, error, actor) {
     .run(Date.now() + 120000, message, ref);
 }
 
-function hostedUrl(data) {
-  const url = URL.canParse(data.hosted_checkout_url) && new URL(data.hosted_checkout_url);
-  if (!url || url.origin !== 'https://checkout.sumup.com' || url.username || url.password || !url.pathname.startsWith('/pay/')) {
-    throw new SumUpError('SumUp no devolvió un enlace de pago de prueba válido.');
-  }
-  return url.href;
-}
-
 function reserve(body, parent) {
   const scenario = body.testDecline === true;
   const priced = scenario ? {
@@ -103,7 +80,7 @@ function reserve(body, parent) {
   if (priced.total <= 0 || !Number.isSafeInteger(priced.total / 100) || priced.total !== body.expectedTotal) {
     reject('Revisa el total de la bolsa antes de iniciar la prueba.', 409);
   }
-  const ref = 'SI-TEST-' + randomBytes(8).toString('hex').toUpperCase();
+  const ref = shopPrefix + '-TEST-' + randomBytes(8).toString('hex').toUpperCase();
   const deadline = new Date(Date.now() + 30 * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
   transaction(() => {
     if (!scenario && !canReserve(priced.lines, priced.code)) reject('No hay suficientes unidades o usos del cupón disponibles en Sandbox.', 409);
@@ -144,7 +121,7 @@ export async function createSandboxOrder(body, parent = null) {
     sent = true;
     const data = await sumup(checkoutPath, {
       merchant_code: merchant, checkout_reference: ref, valid_until: row.deadline,
-      amount: total(row) / 100, currency: 'CLP', description: 'PRUEBA Sultana Isabella ' + ref,
+      amount: total(row) / 100, currency: 'CLP', description: 'PRUEBA ' + shopName + ' ' + ref,
       hosted_checkout: { enabled: true }, return_url: origin + '/api/sumup/webhook',
       redirect_url: origin + '/admin?sumup=' + ref
     });

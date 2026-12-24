@@ -1,3 +1,4 @@
+import { shopName } from '../shared/brand.js';
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
@@ -21,8 +22,9 @@ export function Star({ className = '' }) {
 }
 
 export function Brand({ stacked = false }) {
+  const [name, category] = shopName.toUpperCase().split(' ');
   return <span className={'brand ' + (stacked ? 'brand-stacked' : '')}>
-    <Star /><span><strong>SULTANA</strong><small>ISABELLA</small></span>
+    <Star /><span><strong>{name}</strong><small>{category}</small></span>
   </span>;
 }
 

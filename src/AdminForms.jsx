@@ -1,3 +1,4 @@
+import { demoCoupon } from '../shared/brand.js';
 import React, { useEffect, useState } from 'react';
 import { ImagePlus, Plus } from 'lucide-react';
 import { categories, money } from '../shared/catalog.js';
@@ -62,7 +63,7 @@ function OfferFields({ row, products, currency }) {
 function CouponFields({ row, currency }) {
   const [kind, setKind] = useState(row.kind || 'percent');
   return <>
-    <Field label="Código"><input name="code" required minLength="3" maxLength="32" pattern="[A-Za-z0-9][A-Za-z0-9_\x2D]{2,31}" className="uppercase" placeholder="ISABELLA10" defaultValue={row.code} /></Field>
+    <Field label="Código"><input name="code" required minLength="3" maxLength="32" pattern="[A-Za-z0-9][A-Za-z0-9_\x2D]{2,31}" className="uppercase" placeholder={demoCoupon} defaultValue={row.code} /></Field>
     <Field label="Tipo"><select name="kind" value={kind} onChange={event => setKind(event.target.value)}><option value="percent">Porcentaje</option><option value="fixed">Importe fijo</option></select></Field>
     <Field label={kind === 'percent' ? 'Descuento (%)' : `Descuento (${currency})`}>
       {kind === 'percent' ? <input key="percent" name="value" type="number" min="1" max="100" step="1" required defaultValue={row.kind === kind ? row.value : ''} />
@@ -198,13 +199,14 @@ export function OrderDetail({ row, flowEnabled, close, complete }) {
   const payment = row.payment_state || (link && 'Pendiente');
   const statuses = payment ? (row.status === 'Confirmado' ? ['Entregado'] : [])
     : row.status === 'Pendiente' ? ['Confirmado', 'Cancelado'] : row.status === 'Confirmado' ? ['Entregado', 'Cancelado'] : [];
-  async function flow(refresh = false) {
+  const provider = row.sumup_payment ? 'SumUp' : 'Flow';
+  async function managePayment(refresh = false) {
     setBusy(true);
     setError('');
     try {
-      const data = await api('/admin/orders/' + row.id + '/flow' + (refresh ? '/refresh' : ''), { method: 'POST' });
+      const data = await api('/admin/orders/' + row.id + '/' + provider.toLowerCase() + (refresh ? '/refresh' : ''), { method: 'POST' });
       if (data.checkoutUrl) setLink(data.checkoutUrl);
-      else await complete('Flow · ' + data.state);
+      else await complete(provider + ' · ' + data.state);
     } catch (error) {
       setError(error.message);
     } finally {
@@ -232,12 +234,12 @@ export function OrderDetail({ row, flowEnabled, close, complete }) {
     <p>Estado actual · {row.status}</p>
     {row.delivery && row.delivery.method !== 'pickup' && ['Confirmado','Entregado'].includes(row.status) &&
       <DispatchEditor row={row} save={dispatch} disabled={busy} label="Guardar despacho" />}
-    {payment && <p>Flow · {payment}{row.flow_order && ' · N.º ' + row.flow_order}{row.environment === 'sandbox' && ' (prueba)'}</p>}
+    {payment && <p>{provider} · {payment}{row.sumup_code && ' · ' + row.sumup_code}{row.flow_order && ' · N.º ' + row.flow_order}{row.environment === 'sandbox' && ' (prueba)'}</p>}
     {row.status === 'Pendiente' && row.currency === 'CLP' && deliveryTotal(row) > 0 &&
       <div className="flow-controls">
-        {flowEnabled && !link && <>
+        {flowEnabled && !row.sumup_payment && !link && <>
           {!payment && <p>Al crear el enlace, Flow pasará a confirmar el pago. El enlace vence en 30 minutos.</p>}
-          <button className="button secondary" disabled={busy} onClick={() => flow()}>
+          <button className="button secondary" disabled={busy} onClick={() => managePayment()}>
             {payment ? 'Ver enlace de pago' : 'Crear enlace de pago con Flow'}
           </button>
         </>}
@@ -248,7 +250,7 @@ export function OrderDetail({ row, flowEnabled, close, complete }) {
             catch { setError('Selecciona y copia el enlace en el campo de arriba.'); }
           }}>{copied ? 'Enlace copiado' : 'Copiar enlace'}</button>
         </>}
-        {payment && <button className="text-link" disabled={busy} onClick={() => flow(true)}>Verificar pago en Flow</button>}
+        {payment && <button className="text-link" disabled={busy} onClick={() => managePayment(true)}>Verificar pago en {provider}</button>}
       </div>}
     <ErrorText>{error}</ErrorText>
     {statuses.length > 0 && <form className="order-update" onSubmit={save}>
