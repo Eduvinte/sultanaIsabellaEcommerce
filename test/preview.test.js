@@ -15,7 +15,8 @@ test('vista previa de Railway con volumen, cupones y panel protegido', async t =
     NODE_ENV: 'production', RAILWAY_SERVICE_ID: 'test', RAILWAY_VOLUME_MOUNT_PATH: dir,
     DATA_DIR: dir, DEMO_CATALOG: '1', ADMIN_EMAIL: 'admin@example.test',
     ADMIN_SETUP_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
-    CURRENCY: 'CLP', STORE_PREVIEW: '1', FLOW_ENABLED: '0', FLOW_API_KEY: '', FLOW_SECRET_KEY: ''
+    CURRENCY: 'CLP', STORE_PREVIEW: '1', FLOW_ENABLED: '0', FLOW_API_KEY: '', FLOW_SECRET_KEY: '',
+    RESEND_API_KEY: 'test-only', RESEND_FROM: 'pedidos@celisajoyas.com', ORDER_EMAILS_ENABLED: '1'
   });
   const { app } = await import('../server/index.js');
   const { db } = await import('../server/db.js');
@@ -55,7 +56,10 @@ test('vista previa de Railway con volumen, cupones y panel protegido', async t =
   assert.match(cookie, /Secure/);
   const admin = await fetch(base + '/admin', { headers: { cookie: cookie.split(';')[0] } });
   assert.equal(admin.status, 200);
-  assert.equal((await admin.json()).products.length, 4);
+  const state = await admin.json();
+  assert.deepEqual(state.mailStatus, { configured: true, enabled: false });
+  assert.equal(state.products.length, 4);
+  assert.ok(!JSON.stringify(state).includes('test-only'));
   const change = { ...catalog.shipping, exceptions: { '13301': 2500 } };
   assert.equal((await update(change, cookie.split(';')[0])).status, 200);
   assert.equal((await (await fetch(base + '/catalog')).json()).shipping.exceptions['13301'], 2500);

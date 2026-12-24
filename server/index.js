@@ -13,6 +13,7 @@ import {
 } from './sumup.js';
 import { allocations, history } from './sandbox-ledger.js';
 import { liveReceipt, liveWebhook, reconcileLive, refreshLive } from './sumup-live.js';
+import { deliverNext, mailStatus } from './mail.js';
 import { saveOrderDispatch, saveShippingSettings } from './shipping.js';
 import { adminLink, callback, placeOrder, receipt, reconcile, refreshPayment } from './payments.js';
 import {
@@ -177,4 +178,10 @@ if (import.meta.main) {
     Promise.all([reconcile(), reconcileSandbox(), reconcileLive()]).catch(() => console.warn('No se pudo revisar la cola de pagos.')).finally(repeat);
   }, 60_000).unref();
   repeat();
+  if (mailStatus.enabled) {
+    const send = () => setTimeout(() => {
+      deliverNext().catch(() => console.warn('No se pudo revisar la cola de correo.')).finally(send);
+    }, 5000).unref();
+    send();
+  }
 }

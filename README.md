@@ -41,6 +41,16 @@ Si se pierde una respuesta, se busca el cobro por referencia. Un intento fallido
 
 Al actualizar a Celisa Joyas se conserva el archivo SQLite del volumen existente. Las instalaciones nuevas crean `celisa.sqlite`. Las referencias nuevas empiezan por `CJ-`. La migración conserva el historial de pedidos, las bolsas guardadas, el acceso de administración y los enlaces anteriores.
 
+## Correo transaccional de Celisa Joyas
+
+El [dominio de envío en Resend](https://resend.com/domains) es `celisajoyas.com`. Comprueba en ese panel los registros DKIM y SPF que corresponden al dominio. La dirección de envío no crea un buzón de recepción. Los avisos dirigen las consultas al Instagram de la tienda.
+
+En Railway, guarda `RESEND_API_KEY` con una [clave de solo envío](https://resend.com/docs/dashboard/api-keys/introduction) limitada al dominio y configura `RESEND_FROM=pedidos@celisajoyas.com`. Mantén `ORDER_EMAILS_ENABLED=0` durante la preparación. Solo con la autorización para enviar y SumUp en producción se activa `ORDER_EMAILS_ENABLED=1`. Las pruebas de Sandbox siguen aisladas.
+
+Se genera un aviso por pago verificado, otro al registrar el primer número de seguimiento y otro al confirmar la entrega. Las correcciones posteriores del número no envían un segundo mensaje. Los pedidos previos a la activación no generan avisos retroactivos. En el detalle del pedido, **Aceptado por Resend** indica que la API aceptó el envío. La entrega final se consulta en [Emails](https://resend.com/emails).
+
+La cola de SQLite mantiene el mensaje hasta que Resend lo acepta o requiere revisión. Reintenta los fallos temporales con la misma [clave de idempotencia](https://resend.com/docs/dashboard/emails/idempotency-keys). Si aparece **Revisar**, comprueba el estado del envío en Resend antes de volver a comunicarte con el cliente. Los fallos de correo no cambian el pago ni el inventario.
+
 ## Pagos con Flow en Chile
 
 El cobro en línea está desactivado por defecto. Para trabajar en local, ejecuta `npm test`. Las pruebas usan una base temporal y simulan la API de Flow. No usan las claves de `.env` ni realizan operaciones en sandbox o producción.

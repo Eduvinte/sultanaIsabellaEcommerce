@@ -1,4 +1,5 @@
 import { db, transaction } from './db.js';
+import { queueMail } from './mail.js';
 import { reject, integer, text } from './validation.js';
 import { initialRates, deliveryPrice } from '../shared/shipping.js';
 import { regions, communes } from '../shared/chile.js';
@@ -78,6 +79,9 @@ export function saveOrderDispatch(id, input) {
   if (!order || !['Confirmado','Entregado'].includes(order.status) || !order.delivery ||
       unpackDelivery(order).delivery.method === 'pickup') reject('Este pedido no admite despacho.', 409);
   const dispatch = dispatchInfo(input);
-  db.prepare('UPDATE orders SET dispatch=? WHERE id=?').run(JSON.stringify(dispatch), id);
+  transaction(() => {
+    db.prepare('UPDATE orders SET dispatch=? WHERE id=?').run(JSON.stringify(dispatch), id);
+    if (dispatch.tracking) queueMail(id, 'dispatched');
+  });
   return dispatch;
 }

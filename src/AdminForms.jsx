@@ -232,6 +232,9 @@ export function OrderDetail({ row, flowEnabled, close, complete }) {
     <DeliverySummary row={row}/>
     <p><strong>Total {money(deliveryTotal(row), row.currency)}</strong></p>
     <p>Estado actual · {row.status}</p>
+    {row.mail?.length > 0 && <div className="order-meta"><strong>Correos del pedido</strong>
+      {row.mail.map(m => <span key={m.title}>{m.title} · {m.state}</span>)}
+    </div>}
     {row.delivery && row.delivery.method !== 'pickup' && ['Confirmado','Entregado'].includes(row.status) &&
       <DispatchEditor row={row} save={dispatch} disabled={busy} label="Guardar despacho" />}
     {payment && <p>{provider} · {payment}{row.sumup_code && ' · ' + row.sumup_code}{row.flow_order && ' · N.º ' + row.flow_order}{row.environment === 'sandbox' && ' (prueba)'}</p>}

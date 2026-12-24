@@ -54,6 +54,13 @@ db.exec(`
     state TEXT NOT NULL DEFAULT 'Pendiente', deadline TEXT NOT NULL, checked_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS sumup_pending ON sumup_payments(state, merchant, checked_at);
+  CREATE TABLE IF NOT EXISTS order_mail (
+    id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id),
+    event TEXT NOT NULL, payload TEXT, created INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'Pendiente', attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt INTEGER NOT NULL, provider_id TEXT, UNIQUE(order_id,event)
+  );
+  CREATE INDEX IF NOT EXISTS mail_pending ON order_mail(state,next_attempt);
   CREATE TABLE IF NOT EXISTS sumup_sandbox_orders (
     reference TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, merchant TEXT NOT NULL,
     lines TEXT NOT NULL, subtotal INTEGER NOT NULL, discount INTEGER NOT NULL, coupon TEXT,

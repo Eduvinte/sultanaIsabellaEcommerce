@@ -253,6 +253,9 @@ export default function Admin() {
           {data.preview ? <p className="notice">Vista previa · La tienda no recibe pedidos reales.</p>
             : data.sumupLive ? <p className="notice">Cobros reales en CLP · SumUp confirma los pagos.</p>
             : data.currency === 'CLP' && !data.flowEnabled && <p className="notice">Los pedidos nuevos se confirman manualmente.</p>}
+          {data.mailStatus?.configured && <p className="notice">{data.mailStatus.enabled
+            ? 'Resend · Avisos de pago, seguimiento y entrega activos.'
+            : 'Resend configurado · El envío de correos a clientes está pausado.'}</p>}
           <OrderTable rows={data.orders} select={row => setModal({ type: 'order', row })} />
         </>}
         {modal?.type === 'edit' && <Editor resource={active} row={modal.row} data={data} close={close} complete={complete} />}

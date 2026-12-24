@@ -7,6 +7,7 @@ import { categories } from '../shared/catalog.js';
 import { db, transaction } from './db.js';
 import { enabled as flowEnabled, environment } from './flow.js';
 import { liveMerchant, liveRequested, sumupLive } from './sumup-config.js';
+import { mailHistory, mailStatus, queueMail } from './mail.js';
 
 const currency = process.env.CURRENCY || 'MXN';
 const preview = process.env.STORE_PREVIEW === '1' || (liveRequested && !sumupLive);
@@ -60,6 +61,7 @@ export function catalog() {
 export function adminData() {
   return {
     currency,
+    mailStatus,
     preview,
     sumupLive,
     shipping: shippingSettings(),
@@ -72,7 +74,8 @@ export function adminData() {
         s.order_id IS NOT NULL AS sumup_payment, s.transaction_code AS sumup_code
       FROM orders o LEFT JOIN flow_payments f ON f.order_id = o.id
       LEFT JOIN sumup_payments s ON s.order_id = o.id ORDER BY o.id DESC
-    `).all().map(({ token, lines, ...row }) => ({ ...row, ...unpackDelivery(row), lines: JSON.parse(lines) }))
+    `).all().map(({ token, lines, ...row }) => ({ ...row, ...unpackDelivery(row), lines: JSON.parse(lines),
+      mail: row.sumup_payment ? mailHistory(row.id) : [] }))
   };
 }
 
@@ -290,6 +293,7 @@ function changeStatus(id, status) {
     if (current.coupon_id) db.prepare('UPDATE coupons SET uses = MAX(0, uses - 1) WHERE id = ?').run(current.coupon_id);
   }
   db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status, id);
+  if (status === 'Entregado') queueMail(id, 'delivered');
 }
 
 export function setOrderStatus(id, status) {
@@ -309,6 +313,7 @@ export function settleSumup(id, state, code = null) {
     const updated = db.prepare(`UPDATE sumup_payments SET state=?, transaction_code=?, checked_at=?
       WHERE order_id=? AND state='Pendiente' AND merchant=?`).run(state, code, Date.now(), id, liveMerchant);
     if (updated.changes) changeStatus(id, state === 'Pagado' ? 'Confirmado' : 'Cancelado');
+    if (updated.changes && state === 'Pagado') queueMail(id, 'paid');
   });
 }
 
