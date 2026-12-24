@@ -43,11 +43,13 @@ Al actualizar a Celisa Joyas se conserva el archivo SQLite del volumen existente
 
 ## Correo transaccional de Celisa Joyas
 
-El [dominio de envío en Resend](https://resend.com/domains) es `celisajoyas.com`. Comprueba en ese panel los registros DKIM y SPF que corresponden al dominio. La dirección de envío no crea un buzón de recepción. Los avisos dirigen las consultas al Instagram de la tienda.
+El [dominio de envío en Resend](https://resend.com/domains) es `celisajoyas.com`. Comprueba en ese panel los registros DKIM y SPF que corresponden al dominio. Para recibir respuestas, verifica el buzón de destino en [Cloudflare Email Routing](https://developers.cloudflare.com/email-service/get-started/route-emails/) y configura reglas individuales para `pedidos`, `contacto` y `devoluciones`. Deja el comodín desactivado. Las respuestas de los compradores se dirigen al remitente de la tienda.
 
 En Railway, guarda `RESEND_API_KEY` con una [clave de solo envío](https://resend.com/docs/dashboard/api-keys/introduction) limitada al dominio y configura `RESEND_FROM=pedidos@celisajoyas.com`. Mantén `ORDER_EMAILS_ENABLED=0` durante la preparación. Solo con la autorización para enviar y SumUp en producción se activa `ORDER_EMAILS_ENABLED=1`. Las pruebas de Sandbox siguen aisladas.
 
 Se genera un aviso por pago verificado, otro al registrar el primer número de seguimiento y otro al confirmar la entrega. Las correcciones posteriores del número no envían un segundo mensaje. Los pedidos previos a la activación no generan avisos retroactivos. En el detalle del pedido, **Aceptado por Resend** indica que la API aceptó el envío. La entrega final se consulta en [Emails](https://resend.com/emails).
+
+Para avisar a la tienda de cada venta, configura `SALES_NOTIFY_TO` en las variables privadas de Railway con una sola dirección de correo. Al confirmar el pago se prepara un mensaje independiente con el número de pedido, el total y el enlace al panel. Usa la misma activación de producción que los correos a clientes. Si falta el destino, solo se generan correos para el cliente. Si el destino cambia, los avisos internos pendientes quedan en **Revisar** y no se envían al buzón anterior ni al nuevo.
 
 La cola de SQLite mantiene el mensaje hasta que Resend lo acepta o requiere revisión. Reintenta los fallos temporales con la misma [clave de idempotencia](https://resend.com/docs/dashboard/emails/idempotency-keys). Si aparece **Revisar**, comprueba el estado del envío en Resend antes de volver a comunicarte con el cliente. Los fallos de correo no cambian el pago ni el inventario.
 

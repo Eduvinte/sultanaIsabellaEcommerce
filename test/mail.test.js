@@ -11,7 +11,7 @@ Object.assign(process.env, {
   PUBLIC_ORIGIN: 'https://celisajoyas.com', STORE_PREVIEW: '0', SUMUP_ENV: 'production',
   SUMUP_LIVE_ENABLED: '1', SUMUP_LIVE_API_KEY: 'mock', SUMUP_LIVE_MERCHANT_CODE: 'MSTORE01',
   SUMUP_API_KEY: 'other', SUMUP_MERCHANT_CODE: 'MSTORE02', SUMUP_SANDBOX_ENABLED: '0',
-  RESEND_API_KEY: 'test-only', RESEND_FROM: 'pedidos@celisajoyas.com', ORDER_EMAILS_ENABLED: '1'
+  RESEND_API_KEY: 'test-only', RESEND_FROM: 'pedidos@celisajoyas.com', ORDER_EMAILS_ENABLED: '1', SALES_NOTIFY_TO: ''
 });
 const { db } = await import('../server/db.js');
 const { deliverNext, mailStatus, mailHistory } = await import('../server/mail.js');
@@ -77,4 +77,58 @@ test('un rechazo definitivo o una clave de reintento vencida requieren revisión
     assert.equal(mailHistory(x.id)[0].state,'Revisar');
     assert.equal(db.prepare('SELECT status FROM orders WHERE id=?').get(x.id).status,'Confirmado');
   }
+});
+
+test('una venta verificada avisa a la tienda sin compartir los datos de las partes ni bloquear sus correos', async t => {
+  process.env.SALES_NOTIFY_TO = 'ventas@example.test';
+  t.after(() => { process.env.SALES_NOTIFY_TO = ''; });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    calls.push(JSON.parse(options.body));
+    if (calls.length < 3) return new Response(null, { status: 503 });
+    return Response.json({ id: randomUUID() });
+  });
+  const { id } = order(basket());
+  assert.equal(mailHistory(id).length, 0);
+  settleSumup(id, 'Pagado', 'MOCK-SALE');
+  settleSumup(id, 'Pagado', 'MOCK-SALE');
+  await deliverNext(); // El comprador está pendiente de reintento.
+  await deliverNext(); // El aviso interno sigue su propia cola.
+  assert.equal(calls.length, 2);
+  const [customer, sale] = calls;
+  assert.deepEqual(customer.to, ['test@example.test']);
+  assert.doesNotMatch(JSON.stringify(customer), /ventas@example|seccion=pedidos/);
+  assert.deepEqual(sale.to, ['ventas@example.test']);
+  assert.match(sale.subject, /Nueva venta · CJ-/);
+  assert.match(sale.text, /4\.461 CLP/);
+  assert.match(sale.text, /https:\/\/celisajoyas\.com\/admin\?seccion=pedidos/);
+  assert.doesNotMatch(JSON.stringify(sale), /test@example|Prueba|1234 5678|MOCK-SALE|#pago=/);
+  db.prepare("UPDATE order_mail SET next_attempt=0 WHERE order_id=? AND event='paid'").run(id);
+  await deliverNext();
+  saveOrderDispatch(id, { carrier: 'Transporte', tracking: '1234' });
+  setOrderStatus(id, 'Entregado');
+  await deliverNext();
+  await deliverNext();
+  assert.deepEqual(calls.slice(2).map(x => x.to[0]), Array(3).fill('test@example.test'));
+  db.prepare("UPDATE order_mail SET next_attempt=0 WHERE order_id=? AND event='sale'").run(id);
+  await deliverNext();
+  assert.deepEqual(calls[5], sale);
+  assert.deepEqual(mailHistory(id).map(m => m.state), Array(4).fill('Aceptado por Resend'));
+});
+
+test('cambiar el correo de ventas evita enviar avisos pendientes al destino antiguo o al nuevo', async t => {
+  process.env.SALES_NOTIFY_TO = 'anterior@example.test';
+  t.after(() => { process.env.SALES_NOTIFY_TO = ''; });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    calls.push(JSON.parse(options.body).to);
+    return Response.json({ id: randomUUID() });
+  });
+  const { id } = order(basket());
+  settleSumup(id, 'Pagado', 'MOCK-SALE-2');
+  process.env.SALES_NOTIFY_TO = 'nuevo@example.test';
+  await deliverNext();
+  await deliverNext();
+  assert.deepEqual(calls, [['test@example.test']]);
+  assert.deepEqual(mailHistory(id)[1], { title: 'Aviso de venta a la tienda', state: 'Revisar' });
 });

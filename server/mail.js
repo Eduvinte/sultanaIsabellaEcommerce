@@ -8,9 +8,24 @@ const configured = Boolean(key?.trim() && /^[a-z0-9._+-]+@celisajoyas\.com$/i.te
 const enabled = sumupLive && configured && process.env.ORDER_EMAILS_ENABLED === '1';
 export const mailStatus = { configured, enabled };
 
+function salesRecipient() {
+  const address = process.env.SALES_NOTIFY_TO?.trim();
+  return /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(address || '') ? address : null;
+}
+
 const titles = { paid: 'Pago confirmado', dispatched: 'Pedido en camino', delivered: 'Pedido entregado' };
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+
+function saleNotice(order, salesTo) {
+  const total = money(order.subtotal - order.discount + order.shipping_fee, 'CLP');
+  return {
+    from: shopName + ' <' + from + '>', to: [salesTo],
+    subject: 'Nueva venta · ' + order.reference,
+    text: [shopName, 'SumUp confirmó el pago del pedido ' + order.reference + '.',
+      'Total pagado · ' + total + ' CLP', '', 'Ver pedidos · ' + origin + '/admin?seccion=pedidos'].join('\n')
+  };
+}
 
 function message(order, event) {
   const amount = n => money(n, 'CLP');
@@ -51,13 +66,18 @@ export function queueMail(id, event) {
   if (!order || !Object.hasOwn(titles, event)) return;
   if (event === 'dispatched' && (order.status !== 'Confirmado' || !JSON.parse(order.dispatch || 'null')?.tracking)) return;
   const now = Date.now();
-  db.prepare(`INSERT INTO order_mail(order_id,event,payload,created,next_attempt) VALUES (?,?,?,?,?)
-    ON CONFLICT(order_id,event) DO NOTHING`).run(id, event, JSON.stringify(message(order, event)), now, now);
+  const enqueue = db.prepare(`INSERT INTO order_mail(order_id,event,payload,created,next_attempt) VALUES (?,?,?,?,?)
+    ON CONFLICT(order_id,event) DO NOTHING`);
+  enqueue.run(id, event, JSON.stringify(message(order, event)), now, now);
+  const salesTo = salesRecipient();
+  if (event === 'paid' && salesTo) {
+    enqueue.run(id, 'sale', JSON.stringify(saleNotice(order, salesTo)), now, now);
+  }
 }
 
 export function mailHistory(id) {
   return db.prepare('SELECT event,state FROM order_mail WHERE order_id=? ORDER BY id').all(id)
-    .map(row => ({ title: titles[row.event], state: row.state }));
+    .map(row => ({ title: row.event === 'sale' ? 'Aviso de venta a la tienda' : titles[row.event], state: row.state }));
 }
 
 export async function deliverNext() {
@@ -67,9 +87,14 @@ export async function deliverNext() {
     WHERE id=(SELECT m.id FROM order_mail m JOIN sumup_payments s ON s.order_id=m.order_id
       WHERE m.state='Pendiente' AND m.next_attempt<=? AND s.state='Pagado' AND s.merchant=?
       AND NOT EXISTS (SELECT 1 FROM order_mail earlier WHERE earlier.order_id=m.order_id
-        AND earlier.state='Pendiente' AND earlier.id<m.id)
+        AND earlier.event!='sale' AND m.event!='sale' AND earlier.state='Pendiente' AND earlier.id<m.id)
       ORDER BY m.next_attempt,m.id LIMIT 1) RETURNING *`).get(now + 60_000, now, liveMerchant);
   if (!item) return;
+  // Un cambio de destinatario no debe reenviar avisos pendientes a la dirección anterior.
+  if (item.event === 'sale' && JSON.parse(item.payload).to[0] !== salesRecipient()) {
+    db.prepare("UPDATE order_mail SET state='Revisar',payload=NULL WHERE id=?").run(item.id);
+    return;
+  }
   // Resend conserva la clave de idempotencia durante 24 horas.
   let retry = now - item.created < 23 * 3600000;
   if (retry) {
