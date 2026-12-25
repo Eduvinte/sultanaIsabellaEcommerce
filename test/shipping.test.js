@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { regions, communes } from '../shared/chile.js';
-import { deliveryPrice, deliveryTotal } from '../shared/shipping.js';
+import { deliveryEstimate, deliveryPrice, deliveryTotal } from '../shared/shipping.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'cj-ship-'));
 Object.assign(process.env, { DATA_DIR: dir, DEMO_CATALOG: '1', CURRENCY: 'CLP', RAILWAY_SERVICE_ID: '',
@@ -18,6 +18,14 @@ test.beforeEach(() => db.prepare("DELETE FROM settings WHERE key='shipping_clp'"
 const delivery = { method: 'home', commune: '13101', address: 'Test 123', recipient: 'Prueba', phone: '+56 9 1234 5678' };
 const cart = { items: [{ id: 1, quantity: 1 }], code: 'CELISA10', delivery };
 const purchase = () => ({ ...cart, token: randomUUID(), name: 'Prueba', email: 'test@example.test', expectedTotal: 446100 });
+
+test('plazos estimados con preparación por tipo de entrega y destino', () => {
+  assert.equal(deliveryEstimate('home', ''), null);
+  assert.equal(deliveryEstimate('pickup'), '1 a 2 días hábiles');
+  assert.equal(deliveryEstimate('home', '13101'), '2 a 4 días hábiles');
+  assert.equal(deliveryEstimate('home', '12101'), '5 a 17 días hábiles');
+  assert.equal(deliveryEstimate('collect', '01101'), '5 a 17 días hábiles');
+});
 
 test('las 346 comunas se calculan por región y coinciden con las muestras desde Colina', () => {
   assert.equal(Object.keys(regions).length, 16);

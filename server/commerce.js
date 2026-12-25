@@ -6,7 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { categories } from '../shared/catalog.js';
 import { db, transaction } from './db.js';
 import { enabled as flowEnabled, environment } from './flow.js';
-import { liveMerchant, liveRequested, sumupLive } from './sumup-config.js';
+import { liveMerchant, liveRequested, productionConfigured, sumupLive } from './sumup-config.js';
+import { conditionsText, storeInfo } from './store-info.js';
 import { mailHistory, mailStatus, omitDecline, queueMail } from './mail.js';
 
 const currency = process.env.CURRENCY || 'MXN';
@@ -44,13 +45,21 @@ const listProducts = db.prepare(`
   ORDER BY p.id
 `);
 
+export function purchaseInfo(shipping = shippingSettings()) {
+  const info = storeInfo(process.env, shipping);
+  return { ...info, preview: preview || (sumupLive && !info.ready) };
+}
+
 export function catalog() {
+  const shipping = shippingSettings();
+  const info = purchaseInfo(shipping);
   return {
     currency,
-    preview,
-    sumupLive,
-    shipping: shippingSettings(),
-    flowEnabled: flowEnabled && !preview,
+    preview: info.preview,
+    sumupLive: sumupLive && !info.preview,
+    shipping,
+    termsVersion: info.version,
+    flowEnabled: flowEnabled && !info.preview,
     products: listProducts.all().filter(p => p.published).map(p => {
       const { offer_price, active, starts, ends, published, ...product } = p;
       return { ...product, salePrice: isLive({ active, starts, ends }) && offer_price < p.price ? offer_price : null };
@@ -59,12 +68,15 @@ export function catalog() {
 }
 
 export function adminData() {
+  const shipping = shippingSettings();
+  const info = purchaseInfo(shipping);
   return {
     currency,
     mailStatus,
-    preview,
-    sumupLive,
-    shipping: shippingSettings(),
+    preview: info.preview,
+    productionConfigured,
+    sumupLive: sumupLive && !info.preview,
+    shipping,
     flowEnabled,
     products: listProducts.all(),
     offers: db.prepare('SELECT * FROM offers ORDER BY id DESC').all().map(row => ({ ...row, live: isLive(row) })),
@@ -208,7 +220,8 @@ export function quote(body, checkout = false) {
 }
 
 export function order(body) {
-  if (preview) reject('La tienda está en vista previa. Aún no recibimos pedidos.', 403);
+  const info = purchaseInfo();
+  if (info.preview) reject('La tienda está en vista previa. Aún no recibimos pedidos.', 403);
   if (sumupLive ? body.paymentMethod !== 'sumup' : body.paymentMethod && !['manual', 'flow'].includes(body.paymentMethod)) {
     reject('Medio de pago inválido.');
   }
@@ -239,6 +252,9 @@ export function order(body) {
         total: existing.subtotal - existing.discount + existing.shipping_fee };
     }
     const priced = quote(body, true);
+    if (sumupLive && body.acceptedTerms !== info.version) {
+      reject('Revisa y acepta las condiciones vigentes antes de continuar.', 409);
+    }
     if (body.expectedTotal !== priced.total) reject('El total cambió. Revisa la bolsa y vuelve a confirmar.', 409);
     if (sumupLive && (priced.total <= 0 || !Number.isSafeInteger(priced.total / 100))) reject('El total debe ser mayor a cero en pesos enteros.');
     const reference = shopPrefix + '-' + randomBytes(6).toString('hex').toUpperCase();
@@ -255,6 +271,8 @@ export function order(body) {
     if (priced.delivery) db.prepare('UPDATE orders SET delivery=?, shipping_fee=? WHERE id=?')
       .run(JSON.stringify(priced.delivery), priced.delivery.fee, id);
     if (sumupLive) {
+      db.prepare('INSERT INTO order_conditions(order_id,version,terms,accepted_at) VALUES(?,?,?,?)')
+        .run(id, info.version, conditionsText(info), new Date().toISOString());
       const deadline = new Date(Date.now() + 30 * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
       db.prepare('INSERT INTO sumup_payments (order_id, merchant, receipt, deadline, checked_at) VALUES (?,?,?,?,?)')
         .run(id, liveMerchant, 'sumup-' + randomBytes(24).toString('hex'), deadline, Date.now());

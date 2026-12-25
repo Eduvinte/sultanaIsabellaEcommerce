@@ -250,7 +250,7 @@ export default function Admin() {
           </React.Suspense>}
         {section.sandbox && !data.sumupSandbox && <p className="notice">SumUp Sandbox está desactivado.</p>}
         {active === 'orders' && <>
-          {data.preview ? <p className="notice">Vista previa · La tienda no recibe pedidos reales.</p>
+          {data.preview ? <p className="notice">{data.productionConfigured ? 'SumUp en producción · Ventas cerradas. Puedes editar el catálogo sin recibir pedidos ni cobros.' : 'Vista previa · La tienda no recibe pedidos reales.'}</p>
             : data.sumupLive ? <p className="notice">Cobros reales en CLP · SumUp confirma los pagos.</p>
             : data.currency === 'CLP' && !data.flowEnabled && <p className="notice">Los pedidos nuevos se confirman manualmente.</p>}
           {data.mailStatus?.configured && <p className="notice">{data.mailStatus.enabled

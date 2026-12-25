@@ -10,15 +10,17 @@ Object.assign(process.env, {
   DATA_DIR: dir, DEMO_CATALOG: '1', RAILWAY_SERVICE_ID: '', CURRENCY: 'CLP', FLOW_ENABLED: '0',
   PUBLIC_ORIGIN: 'https://celisajoyas.com', STORE_PREVIEW: '0', SUMUP_ENV: 'production',
   SUMUP_LIVE_ENABLED: '1', SUMUP_LIVE_API_KEY: 'mock', SUMUP_LIVE_MERCHANT_CODE: 'MSTORE01',
+  SELLER_PUBLIC: '1', SELLER_NAME: 'Tienda original', SELLER_RUT: 'RUT-DE-PRUEBA', SELLER_ADDRESS: 'Dirección ficticia',
   SUMUP_API_KEY: 'other', SUMUP_MERCHANT_CODE: 'MSTORE02', SUMUP_SANDBOX_ENABLED: '0',
   RESEND_API_KEY: 'test-only', RESEND_FROM: 'pedidos@celisajoyas.com', ORDER_EMAILS_ENABLED: '1', SALES_NOTIFY_TO: ''
 });
 const { db } = await import('../server/db.js');
 const { deliverNext, mailStatus, mailHistory } = await import('../server/mail.js');
-const { order, settleSumup, setOrderStatus } = await import('../server/commerce.js');
+const { catalog, order, settleSumup, setOrderStatus } = await import('../server/commerce.js');
 const { saveOrderDispatch } = await import('../server/shipping.js');
 test.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 const basket = () => ({ name: 'Prueba', email: 'test@example.test', token: randomUUID(), paymentMethod: 'sumup',
+  acceptedTerms: catalog().termsVersion,
   items: [{ id: 1, quantity: 1 }], code: 'CELISA10', expectedTotal: 446100,
   delivery: { method: 'home', commune: '13101', address: 'Calle de Prueba', recipient: 'Prueba', phone: '+56 9 1234 5678' } });
 
@@ -31,6 +33,12 @@ test('no se notifica la creación del pedido, se confirma el pago con datos mín
   });
   assert.equal(mailStatus.enabled, true);
   const { id } = order(basket());
+  const consent = db.prepare('SELECT * FROM order_conditions WHERE order_id=?').get(id);
+  assert.equal(consent.version, catalog().termsVersion);
+  assert.ok(Date.parse(consent.accepted_at));
+  process.env.SELLER_NAME = 'Otro vendedor';
+  t.after(() => { process.env.SELLER_NAME = 'Tienda original'; });
+  assert.notEqual(consent.version, catalog().termsVersion);
   await deliverNext();
   assert.equal(calls.length, 0);
   settleSumup(id, 'Pagado', 'TEST-CODE');
@@ -55,6 +63,10 @@ test('no se notifica la creación del pedido, se confirma el pago con datos mín
   assert.deepEqual(receipt.to, ['test@example.test']);
   assert.equal(receipt.from, 'Celisa Joyas <pedidos@celisajoyas.com>');
   assert.match(receipt.text, /4\.461 CLP/);
+  assert.match(receipt.text, /Plazo estimado desde la confirmación del pago · 2 a 4 días hábiles/);
+  assert.ok(receipt.text.includes(consent.terms));
+  assert.match(receipt.html, /Tienda original/);
+  assert.doesNotMatch(receipt.text, /Otro vendedor/);
   assert.doesNotMatch(receipt.text, /Calle de Prueba|TEST-CODE|1234 5678/);
   assert.match(JSON.parse(calls[2].body).html,/Transporte &lt;prueba&gt;/);
   assert.match(JSON.parse(calls[3].body).subject,/Pedido entregado/);

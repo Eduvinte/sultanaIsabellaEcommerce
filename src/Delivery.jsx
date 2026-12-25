@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { MapPin, Truck } from 'lucide-react';
 import { communes, regions } from '../shared/chile.js';
-import { deliveryModes } from '../shared/shipping.js';
+import { deliveryEstimate, deliveryModes } from '../shared/shipping.js';
 import { money } from '../shared/catalog.js';
 import { Field } from './ui.jsx';
 import './delivery.css';
@@ -41,6 +41,7 @@ export function DeliveryChoice({ config, value, setValue, rate, goods, contact =
       </select>
     </Field>
     {!pickup && <Destination value={value} change={change} />}
+    {rate && <p><strong>{pickup ? 'Retiro' : 'Entrega'} en {deliveryEstimate(value.method, value.commune)}</strong> desde la confirmación del pago. Plazo estimado.</p>}
     {pickup && <p>Coordinaremos el lugar y la hora del retiro contigo.</p>}
     {!pickup && value.commune && !rate && <p role="alert" className="error-text">Sin despacho a esta comuna. Elige otro destino.</p>}
     {rate?.method === 'collect' && <p>Pagas el envío directamente al transportista al recibir. El valor se confirma al despachar.</p>}

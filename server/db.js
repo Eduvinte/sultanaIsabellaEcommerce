@@ -54,6 +54,10 @@ db.exec(`
     state TEXT NOT NULL DEFAULT 'Pendiente', deadline TEXT NOT NULL, checked_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS sumup_pending ON sumup_payments(state, merchant, checked_at);
+  CREATE TABLE IF NOT EXISTS order_conditions (
+    order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+    version TEXT NOT NULL, terms TEXT NOT NULL, accepted_at TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS order_returns (
     id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES sumup_payments(order_id),
     amount INTEGER NOT NULL CHECK(amount > 0), baseline INTEGER NOT NULL,

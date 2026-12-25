@@ -11,18 +11,20 @@ const config = {
   DATA_DIR: dir, DEMO_CATALOG: '1', RAILWAY_SERVICE_ID: '', PUBLIC_ORIGIN: origin, CURRENCY: 'CLP',
   STORE_PREVIEW: '0', FLOW_ENABLED: '0', SUMUP_ENV: 'production', SUMUP_SANDBOX_ENABLED: '0',
   SUMUP_LIVE_ENABLED: '1', SUMUP_LIVE_API_KEY: 'mock', SUMUP_LIVE_MERCHANT_CODE: merchant,
+  SELLER_PUBLIC: '1', SELLER_NAME: 'Tienda de prueba', SELLER_RUT: 'RUT-DE-PRUEBA', SELLER_ADDRESS: 'Dirección ficticia',
   SUMUP_API_KEY: 'other-mock', SUMUP_MERCHANT_CODE: 'MTEST001'
 };
 Object.assign(process.env, config);
 const { liveReady } = await import('../server/sumup-config.js');
 const { db } = await import('../server/db.js');
-const { adminData, setOrderStatus, catalog } = await import('../server/commerce.js');
+const { adminData, setOrderStatus, catalog, purchaseInfo } = await import('../server/commerce.js');
 const { placeOrder, adminLink } = await import('../server/payments.js');
 const { liveWebhook, liveReceipt, reconcileLive, refreshLive } = await import('../server/sumup-live.js');
 test.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 
 function basket() {
   return { name: 'Prueba', email: 'test@example.test', token: randomUUID(), paymentMethod: 'sumup',
+    acceptedTerms: catalog().termsVersion,
     items: [{ id: 1, quantity: 1 }], code: 'CELISA10', expectedTotal: 446100,
     delivery: { method: 'home', commune: '13101', address: 'Test 123', recipient: 'Prueba', phone: '+56 9 1234 5678' } };
 }
@@ -56,6 +58,29 @@ function mock(t) {
   });
   return data;
 }
+
+test('sin identificación pública completa o aceptación actual no se reserva ni se solicita un cobro', async t => {
+  const data = mock(t), initial = stock(), previous = uses(), cart = basket();
+  const total = adminData().orders.length;
+  t.after(() => Object.assign(process.env, config));
+  for (const key of ['SELLER_PUBLIC', 'SELLER_NAME', 'SELLER_ADDRESS', 'SELLER_RUT']) {
+    delete process.env[key];
+    assert.equal(catalog().preview, true);
+    assert.equal(catalog().sumupLive, false);
+    assert.equal(adminData().preview, true);
+    assert.doesNotMatch(JSON.stringify(purchaseInfo()), /Tienda de prueba|RUT-DE-PRUEBA|Dirección ficticia/);
+    await assert.rejects(placeOrder(cart), { status: 403 });
+    process.env[key] = config[key];
+  }
+  assert.equal(purchaseInfo().version, cart.acceptedTerms);
+  await assert.rejects(placeOrder({ ...cart, acceptedTerms: undefined }), { status: 409 });
+  process.env.SELLER_ADDRESS = 'Otra dirección';
+  await assert.rejects(placeOrder(cart), { status: 409 });
+  assert.equal(data.posts.length, 0);
+  assert.equal(adminData().orders.length, total);
+  assert.equal(stock(), initial);
+  assert.equal(uses(), previous);
+});
 
 test('SumUp exige activación explícita, HTTPS, CLP y separación de credenciales', async t => {
   assert.equal(catalog().sumupLive, true);

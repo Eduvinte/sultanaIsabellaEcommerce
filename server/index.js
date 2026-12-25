@@ -17,7 +17,7 @@ import { deliverNext, mailStatus } from './mail.js';
 import { saveOrderDispatch, saveShippingSettings } from './shipping.js';
 import { adminLink, callback, placeOrder, receipt, reconcile, refreshPayment } from './payments.js';
 import {
-  adminData, catalog, deleteProduct, integer, quote, reject,
+  adminData, catalog, deleteProduct, integer, purchaseInfo, quote, reject,
   removePromotion, saveCoupon, saveOffer, saveProduct, setOrderStatus, updateStock
 } from './commerce.js';
 
@@ -72,6 +72,7 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 app.get('/api/catalog', (req, res) => res.json({ ...catalog(), sumupSandbox: sandboxEnabled && authenticated(req) }));
+app.get('/api/informacion', (_req, res) => res.json(purchaseInfo()));
 app.post('/api/quote', (req, res) => res.json(quote(req.body || {})));
 app.post('/api/orders', async (req, res) => res.status(201).json(await placeOrder(req.body || {})));
 app.post('/api/flow/receipt', (req, res) => res.json(receipt(req.body?.receipt)));
@@ -162,11 +163,18 @@ app.use('/api', (_req, res) => res.status(404).json({ error: 'Recurso no disponi
 
 if (dev) {
   const { createServer } = await import('vite');
-  const vite = await createServer({ server: { middlewareMode: true, hmr: { server } }, appType: 'spa' });
+  const vite = await createServer({
+    server: {
+      middlewareMode: true, hmr: { server },
+      // Mantener los bloqueos predeterminados de Vite y excluir los datos locales de la tienda.
+      fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/data/**'] }
+    },
+    appType: 'spa'
+  });
   app.use(vite.middlewares);
 } else {
   app.use(express.static(resolve('dist')));
-  app.get(['/', '/admin'], (_req, res) => res.sendFile(resolve('dist/index.html')));
+  app.get(['/', '/admin', '/informacion'], (_req, res) => res.sendFile(resolve('dist/index.html')));
 }
 
 app.use((error, _req, res, _next) => {

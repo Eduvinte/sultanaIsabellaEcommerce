@@ -2,6 +2,7 @@ import { db } from './db.js';
 import { liveMerchant, sumupLive } from './sumup-config.js';
 import { money } from '../shared/catalog.js';
 import { shopName, instagramUrl } from '../shared/brand.js';
+import { deliveryEstimate } from '../shared/shipping.js';
 
 const { RESEND_API_KEY: key, RESEND_FROM: from, PUBLIC_ORIGIN: origin } = process.env;
 const configured = Boolean(key?.trim() && /^[a-z0-9._+-]+@celisajoyas\.com$/i.test(from || ''));
@@ -44,6 +45,9 @@ function message(order, event, value) {
     parts.push(delivery?.method === 'pickup' ? 'Retiro en Colina. Coordinaremos la entrega contigo.'
       : delivery?.method === 'collect' ? 'Despacho por pagar al recibir' : 'Despacho · ' + amount(order.shipping_fee));
     parts.push('Total pagado · ' + amount(order.subtotal - order.discount + order.shipping_fee) + ' CLP');
+    const estimate = deliveryEstimate(delivery?.method, delivery?.commune);
+    if (estimate) parts.push('Plazo estimado desde la confirmación del pago · ' + estimate);
+    if (order.terms) parts.push('', 'Condiciones de tu compra', '', order.terms);
   } else if (event === 'dispatched') {
     const dispatch = JSON.parse(order.dispatch);
     parts.push('Transportista · ' + dispatch.carrier, 'Seguimiento · ' + dispatch.tracking);
@@ -72,7 +76,7 @@ function message(order, event, value) {
       <div style="max-width:510px;margin:auto;background:white;padding:28px;border-top:5px solid #166c47">
         <a style="color:#166c47;letter-spacing:3px;text-decoration:none" href="${escape(origin)}">${shopName.toUpperCase()}</a>
         <h1 style="font:30px Georgia,serif">${title}</h1>
-        <p>${parts.map(escape).join('<br>')}</p>
+        <p>${parts.map(escape).join('<br>').replaceAll('\n', '<br>')}</p>
         ${retry ? `<p><a style="color:#166c47" href="${escape(retry)}">Revisar pedido y reintentar</a></p>` : ''}
         <p style="border-top:1px solid #d6ead8;padding-top:16px">¿Tienes dudas? <a style="color:#166c47" href="${instagramUrl}">Escríbenos en Instagram</a>.</p>
       </div></div>`
@@ -96,6 +100,7 @@ export function queueMail(id, event, value, requestId) {
     FROM orders o JOIN sumup_payments s ON o.id=s.order_id
     WHERE o.id=? AND s.merchant=? AND o.currency='CLP'`).get(id, liveMerchant);
   if (!order || !Object.hasOwn(titles, event)) return;
+  if (event === 'paid') order.terms = db.prepare('SELECT terms FROM order_conditions WHERE order_id=?').get(id)?.terms;
   const expected = { declined: 'Pendiente', expired: 'Vencido', cancelled: 'Cancelado' }[event] || 'Pagado';
   if (order.state !== expected) return;
   if (event === 'declined' && (!order.declined || !order.checkout_url || !(Date.parse(order.deadline) > Date.now()))) return;

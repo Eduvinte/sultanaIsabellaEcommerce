@@ -80,7 +80,7 @@ function PaymentResult({ receipt, close, paid }) {
   </Dialog>;
 }
 
-function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, sumupLive, shipping, onPayment, onClose, onOrder, backToCatalog }) {
+function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, sumupLive, shipping, termsVersion, onPayment, onClose, onOrder, backToCatalog }) {
   const [selection, setDestination] = useState({ method: 'home', region: '', commune: '', recipient: '', phone: '', address: '' });
   const destination = selection.method !== 'home' && !shipping?.[selection.method]
     ? { ...selection, method: 'home' } : selection;
@@ -215,6 +215,12 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, sum
         <Field label="Correo electrónico"><input name="email" type="email" autoComplete="email" required maxLength="150" /></Field>
         <Field label="Teléfono (opcional)"><input name="phone" type="tel" autoComplete="tel" maxLength="40" /></Field>
         <Field label="Notas (opcional)"><textarea name="notes" rows="2" maxLength="500" /></Field>
+        {sumupLive && <div className="purchase-terms">
+          <p><strong>Derecho a retracto</strong> · Tienes 10 días desde que recibas tu joya para solicitarlo. <a href="/informacion#devoluciones" target="_blank" rel="noreferrer">Cómo ejercerlo</a></p>
+          <label><input type="checkbox" key={termsVersion} name="acceptedTerms" value={termsVersion} required />
+            <span>Acepto los <a href="/informacion#terminos" target="_blank" rel="noreferrer">términos y condiciones</a> y he leído la <a href="/informacion#privacidad" target="_blank" rel="noreferrer">política de privacidad</a>.</span>
+          </label>
+        </div>}
       </form> : <fieldset className="cart-contents" disabled={busy}>
         <ul className="cart-lines">
           {lines.map(({ product, quantity }) => <li key={product.id}>
@@ -256,7 +262,7 @@ function Cart({ lines, change, currency, flowEnabled, preview, sumupSandbox, sum
             {busy ? 'Abriendo SumUp…' : 'Probar con SumUp'} <ArrowRight size={17} />
           </button>
         </> : preview ? <>
-          <p className="preview-note">Estos precios son de muestra. Pronto podrás hacer tu pedido.</p>
+          <p className="preview-note">Estamos preparando la colección. Las compras aún no están disponibles.</p>
           <button className="button" onClick={backToCatalog}>Seguir explorando <ArrowRight size={17} /></button>
         </> : checkout ? <>
           <button className="button" form="checkout-form" disabled={busy || unavailable || needsDestination}>{busy ? 'Registrando…' : sumupLive ? 'Pagar con SumUp' : useFlow ? 'Pagar con Flow' : 'Confirmar pedido'} <ArrowRight size={17} /></button>
@@ -329,7 +335,7 @@ export default function Store() {
   }
 
   return <>
-    <div className="announcement"><Star /> {catalog.preview ? 'Colección de muestra' : 'Joyas para celebrarte'} <Star /></div>
+    <div className="announcement"><Star /> {catalog.preview ? 'Colección en preparación' : 'Joyas para celebrarte'} <Star /></div>
     <header className="store-header shell">
       <button className="icon-button mobile-menu" aria-label="Menú" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Menu /></button>
       <a className="brand-link" href="/" aria-label={shopName + ', inicio'}><Brand /></a>
@@ -383,9 +389,24 @@ export default function Store() {
       </section>
     </main>
     <footer className="store-footer">
-      <div className="shell footer-content"><a href="/" aria-label={shopName + ', inicio'}><Brand /></a>
-        <a className="text-link" href={instagramUrl} target="_blank" rel="noreferrer"><Instagram size={17} /> Instagram</a>
-        <a href="/admin">Administración</a></div>
+      <div className="shell footer-content">
+        <div className="footer-column">
+          <a href="/" aria-label={shopName + ', inicio'}><Brand /></a>
+          <a className="text-link" href={instagramUrl} target="_blank" rel="noreferrer"><Instagram size={17} /> Instagram</a>
+        </div>
+        <nav className="footer-column" aria-label="Atención al cliente">
+          <strong>Atención al cliente</strong>
+          <a href="/informacion#contacto">Contacto y vendedor</a>
+          <a href="/informacion#entregas">Despachos y retiro</a>
+          <a href="/informacion#devoluciones">Cambios, retracto y garantía</a>
+        </nav>
+        <nav className="footer-column" aria-label="Información de compra">
+          <strong>Información de compra</strong>
+          <a href="/informacion#terminos">Términos y condiciones</a>
+          <a href="/informacion#privacidad">Política de privacidad</a>
+          <a href="/admin">Administración</a>
+        </nav>
+      </div>
     </footer>
     {selected && <Dialog title={selected.name} onClose={() => setPanel(null)}>
       <div className="product-detail">
@@ -405,7 +426,7 @@ export default function Store() {
       refresh();
     }} />}
     {panel === 'cart' && <Cart lines={lines} change={change} currency={catalog.currency} flowEnabled={catalog.flowEnabled} preview={catalog.preview}
-      sumupSandbox={catalog.sumupSandbox} sumupLive={catalog.sumupLive} shipping={catalog.shipping}
+      sumupSandbox={catalog.sumupSandbox} sumupLive={catalog.sumupLive} shipping={catalog.shipping} termsVersion={catalog.termsVersion}
       onPayment={key => { history.replaceState(null, '', '/#pago=' + key); setPanel(null); setReceipt(key); }}
       onClose={() => setPanel(null)}
       backToCatalog={() => { setPanel(null); goToCollection(); }}
