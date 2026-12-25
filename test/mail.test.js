@@ -22,7 +22,7 @@ const basket = () => ({ name: 'Prueba', email: 'test@example.test', token: rando
   items: [{ id: 1, quantity: 1 }], code: 'CELISA10', expectedTotal: 446100,
   delivery: { method: 'home', commune: '13101', address: 'Calle de Prueba', recipient: 'Prueba', phone: '+56 9 1234 5678' } });
 
-test('solo se notifican pedidos pagados, con datos mínimos y reintentos sin duplicar', async t => {
+test('no se notifica la creación del pedido, se confirma el pago con datos mínimos y sin duplicar', async t => {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     calls.push({ url, ...options });
@@ -71,8 +71,8 @@ test('un rechazo definitivo o una clave de reintento vencida requieren revisión
   settleSumup(c.id,'Pagado','TEST-C');
   db.prepare('UPDATE order_mail SET created=0 WHERE order_id=?').run(c.id);
   for (let i = 0; i < 4; i++) await deliverNext();
-  assert.equal(calls,1);
-  assert.equal(mailHistory(a.id).length,0);
+  assert.equal(calls,2);
+  assert.deepEqual(mailHistory(a.id), [{ title: 'Pedido vencido', state: 'Revisar' }]);
   for (const x of [b,c]) {
     assert.equal(mailHistory(x.id)[0].state,'Revisar');
     assert.equal(db.prepare('SELECT status FROM orders WHERE id=?').get(x.id).status,'Confirmado');
@@ -131,4 +131,189 @@ test('cambiar el correo de ventas evita enviar avisos pendientes al destino anti
   await deliverNext();
   assert.deepEqual(calls, [['test@example.test']]);
   assert.deepEqual(mailHistory(id)[1], { title: 'Aviso de venta a la tienda', state: 'Revisar' });
+});
+
+const { prepareLive, liveWebhook, liveReceipt, refreshLive, cancelLive, recordLiveReturn, reconcileLive } =
+  await import('../server/sumup-live.js');
+
+async function startCheckout(t) {
+  const merchant = 'MSTORE01', code = randomUUID(), checkoutId = randomUUID();
+  const api = {
+    mail: [], deletes: 0, hook: { event_type: 'CHECKOUT_STATUS_CHANGED', id: checkoutId, status: 'FAILED' },
+    tx: { id: randomUUID(), merchant_code: merchant, transaction_code: code, amount: 4461,
+      currency: 'CLP', status: 'SUCCESSFUL', events: [] }
+  };
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    const endpoint = 'https://api.sumup.com';
+    if (url === 'https://api.resend.com/emails') {
+      api.mail.push(JSON.parse(opts.body));
+      if (api.retry) return new Response(null, { status: 503 });
+      return Response.json({ id: randomUUID() });
+    }
+    if (url === endpoint + '/v1/merchants/' + merchant) {
+      return Response.json({ merchant_code: merchant, default_currency: 'CLP', country: 'CL' });
+    }
+    if (url === endpoint + '/v0.1/checkouts' && opts.method === 'POST') {
+      api.checkout = { ...JSON.parse(opts.body), status: 'PENDING', id: checkoutId,
+        hosted_checkout_url: 'https://checkout.sumup.com/pay/' + checkoutId };
+      return Response.json(api.checkout);
+    }
+    if (url === endpoint + '/v0.1/checkouts/' + checkoutId) {
+      if (opts.method === 'DELETE') {
+        api.deletes++;
+        if (api.conflict) return new Response(null, { status: 409 });
+        api.checkout.status = 'EXPIRED';
+      }
+      return Response.json(api.checkout);
+    }
+    if (url === endpoint + '/v2.1/merchants/' + merchant + '/transactions?transaction_code=' + code && opts.method === 'GET') {
+      return Response.json(api.tx);
+    }
+    throw Error('Petición inesperada');
+  });
+  const { id } = order(basket());
+  const { receipt, reference } = await prepareLive(id, true);
+  api.pay = () => {
+    api.checkout.status = 'PAID';
+    api.checkout.transactions = [{ id: api.tx.id, status: 'SUCCESSFUL', transaction_code: code }];
+    return liveWebhook(api.hook);
+  };
+  return Object.assign(api, { id, receipt, reference });
+}
+
+test('el rechazo verificado ofrece el comprobante privado una sola vez y admite el pago posterior', async t => {
+  const api = await startCheckout(t);
+  await liveWebhook(api.hook);
+  assert.equal(mailHistory(api.id).length, 0);
+  api.checkout.transactions = [{ status: 'FAILED' }, { status: 'PENDING' }];
+  await liveWebhook(api.hook);
+  assert.equal(mailHistory(api.id).length, 0);
+  api.checkout.transactions.pop();
+  await liveWebhook(api.hook);
+  api.checkout.status = 'FAILED';
+  await liveWebhook(api.hook);
+  assert.equal((await liveReceipt(api.receipt)).declined, true);
+  await deliverNext();
+  assert.equal(api.mail.length, 1);
+  const [notice] = api.mail;
+  assert.deepEqual(notice.to, ['test@example.test']);
+  assert.match(notice.subject, /^Pago rechazado/);
+  assert.ok(notice.html.includes('https://celisajoyas.com/#pago=' + api.receipt));
+  assert.ok(notice.text.includes('https://celisajoyas.com/#pago=' + api.receipt));
+  assert.doesNotMatch(notice.text, /checkout.sumup|Calle de Prueba/);
+  await api.pay();
+  await deliverNext();
+  assert.deepEqual(api.mail.map(m => m.subject.split(' · ')[0]), ['Pago rechazado','Pago confirmado']);
+  assert.equal((await liveReceipt(api.receipt)).checkoutUrl, null);
+});
+
+test('el pago confirmado descarta el reintento de un correo de rechazo fallido', async t => {
+  const api = await startCheckout(t);
+  api.checkout.status = 'FAILED';
+  await liveWebhook(api.hook);
+  api.retry = true;
+  await deliverNext();
+  api.retry = false;
+  await api.pay();
+  await deliverNext();
+  assert.equal(mailHistory(api.id)[0].state, 'Omitido');
+  assert.equal(api.mail.length, 2);
+  assert.match(api.mail[1].subject, /^Pago confirmado/);
+});
+
+test('un plazo local no cancela la reserva y el vencimiento de SumUp avisa solo una vez', async t => {
+  const api = await startCheckout(t);
+  api.checkout.status = 'FAILED';
+  await liveWebhook(api.hook);
+  db.prepare("UPDATE sumup_payments SET deadline='2020-01-01T00:00:00Z' WHERE order_id=?").run(api.id);
+  await deliverNext();
+  assert.equal(api.mail.length, 0);
+  assert.equal((await liveReceipt(api.receipt)).state, 'Pendiente');
+  api.checkout.status = 'EXPIRED';
+  api.checkout.transactions = [{ status: 'PENDING' }];
+  await assert.rejects(liveWebhook(api.hook));
+  api.checkout.transactions = [{ status: 'FAILED' }];
+  await liveWebhook(api.hook);
+  await liveWebhook(api.hook);
+  await deliverNext();
+  assert.deepEqual(mailHistory(api.id).map(m => m.state), ['Omitido','Aceptado por Resend']);
+  assert.equal(api.mail.length, 1);
+  assert.match(api.mail[0].subject, /^Pedido vencido/);
+  assert.doesNotMatch(api.mail[0].text, /#pago=/);
+});
+
+test('cancelar exige la referencia y la desactivación en SumUp y libera la reserva una sola vez', async t => {
+  const api = await startCheckout(t);
+  const stock = () => db.prepare('SELECT stock FROM products WHERE id=1').get().stock;
+  const before = stock();
+  const cancel = () => cancelLive(api.id, api.reference);
+  await assert.rejects(cancelLive(api.id, 'otra'));
+  api.checkout.transactions = [{ status: 'PENDING' }];
+  await assert.rejects(cancel());
+  assert.equal(api.deletes, 0);
+  api.checkout.transactions = [];
+  api.conflict = true;
+  await assert.rejects(cancel());
+  assert.equal(mailHistory(api.id).length, 0);
+  assert.equal(stock(), before);
+  api.conflict = false;
+  assert.equal((await cancel()).state, 'Cancelado');
+  await assert.rejects(cancel());
+  await liveWebhook(api.hook);
+  await deliverNext();
+  assert.equal(stock(), before + 1);
+  assert.equal(api.mail.length, 1);
+  assert.match(api.mail[0].subject, /^Pedido cancelado/);
+});
+
+test('una solicitud avisa una vez y solo los movimientos confirmados generan reembolsos separados', async t => {
+  const api = await startCheckout(t);
+  const body = { id: randomUUID(), action: 'request', amount: 134100, baseline: 0, reason: 'Motivo privado' };
+  const submit = (changes = {}) => recordLiveReturn(api.id, { ...body, ...changes });
+  assert.throws(() => submit());
+  await api.pay();
+  await deliverNext();
+  assert.throws(() => submit({ amount: 500000 }));
+  assert.throws(() => submit({ amount: 134110 }));
+  submit();
+  assert.throws(() => submit());
+  assert.throws(() => submit({ id: randomUUID() }));
+  await deliverNext();
+  assert.match(api.mail[1].subject, /^Solicitud de devolución recibida/);
+  assert.match(api.mail[1].text, /1\.341 CLP/);
+  assert.doesNotMatch(JSON.stringify(api.mail[1]), /Motivo privado|Reembolso confirmado/);
+  const event = { type: 'REFUND', transaction_id: api.tx.id, status: 'REFUNDED', amount: 1341 };
+  for (const change of [{ status: 'PENDING' }, { status: 'FAILED' }, { status: 'SCHEDULED' }]) {
+    api.tx.events = [{ ...event, ...change }];
+    await liveWebhook(api.hook);
+  }
+  for (const change of [{ amount: 9000 }, { amount: 2.5 }, { transaction_id: randomUUID() },
+    { type: 'CHARGE_BACK' }, { currency: 'USD' }]) {
+    api.tx.events = [{ ...event, ...change }];
+    await assert.rejects(liveWebhook(api.hook));
+  }
+  assert.equal(mailHistory(api.id).length, 2);
+  api.tx.events = [event];
+  api.tx.transaction_events = [{ ...event, event_type: 'REFUND' }];
+  db.prepare('UPDATE sumup_payments SET checked_at=? WHERE order_id=?').run(Date.now() - 360000, api.id);
+  await reconcileLive();
+  await Promise.all([liveWebhook(api.hook), refreshLive(api.id)]);
+  assert.equal(db.prepare('SELECT resolution FROM order_returns WHERE id=?').get(body.id).resolution, 'Reembolsada');
+  assert.equal((await liveReceipt(api.receipt)).refunded, 134100);
+  assert.throws(() => submit({ id: randomUUID() }));
+  await deliverNext();
+  assert.match(api.mail[2].text, /Reembolso confirmado[\s\S]+1\.341 CLP/);
+  const next = { id: randomUUID(), baseline: 134100, amount: 312000 };
+  submit(next);
+  await deliverNext();
+  api.tx.events.push({ ...event, amount: 3120 });
+  await refreshLive(api.id);
+  await liveWebhook(api.hook);
+  await deliverNext();
+  assert.equal(api.mail.length, 5);
+  assert.match(api.mail[4].text, /3\.120 CLP[\s\S]+4\.461 CLP/);
+  assert.throws(() => setOrderStatus(api.id, 'Entregado'));
+  assert.throws(() => saveOrderDispatch(api.id, { carrier: 'Test', tracking: '123' }));
+  assert.equal((await liveReceipt(api.receipt)).refunded, 446100);
+  assert.ok(api.mail.every(m => m.to[0] === 'test@example.test'));
 });

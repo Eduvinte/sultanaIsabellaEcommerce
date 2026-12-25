@@ -37,7 +37,9 @@ La configuración inicial es de vista previa. Mantén `STORE_PREVIEW=1`, `SUMUP_
 
 La tienda reserva inventario, calcula el importe en pesos con descuento y entrega, verifica el perfil de comercio y solicita una [página de pago de SumUp](https://developer.sumup.com/online-payments/checkouts/hosted-checkout/). El cliente regresa al comprobante privado de la tienda. El servidor usa `/api/sumup/live/webhook` para recibir [avisos de estado](https://developer.sumup.com/online-payments/webhooks/) y contrasta el pedido y la transacción con la API antes de confirmarlos.
 
-Si se pierde una respuesta, se busca el cobro por referencia. Un intento fallido puede reintentarse en el mismo enlace. Un vencimiento confirmado libera la reserva. Consulta **Pedidos → Verificar pago en SumUp** ante una discrepancia y revisa el panel del comercio antes de repetir cualquier operación. Las devoluciones y contracargos de producción se gestionan en SumUp, sin reposición automática. Los controles de devolución del simulador corresponden solo a Sandbox.
+Si se pierde una respuesta, se busca el cobro por referencia. Un intento fallido puede reintentarse en el mismo enlace. Un vencimiento confirmado libera la reserva. Consulta **Pedidos → Verificar pago en SumUp** ante una discrepancia y revisa el panel del comercio antes de repetir cualquier operación. **Cancelar pedido pendiente** comprueba el pago y pide a SumUp que desactive el enlace antes de liberar la reserva. Si el pago ya se completó, no existe cancelación por esta vía.
+
+En **Pedidos → Registrar solicitud de devolución**, guarda el monto solicitado y el motivo interno cuando recibas la petición del cliente. Solo puede haber una solicitud abierta por pedido. El reembolso real se tramita por separado en SumUp. **Verificar reembolsos en SumUp** consulta los movimientos sin devolver dinero ni reponer existencias. Una solicitud se cierra automáticamente cuando el importe confirmado desde su registro coincide con lo solicitado. Revisa las diferencias antes de cerrar manualmente. El servidor también comprueba las solicitudes abiertas cada cinco minutos y las demás ventas de los últimos 90 días cada seis horas, en tandas de hasta diez por ciclo. Los contracargos requieren revisión en SumUp.
 
 Al actualizar a Celisa Joyas se conserva el archivo SQLite del volumen existente. Las instalaciones nuevas crean `celisa.sqlite`. Las referencias nuevas empiezan por `CJ-`. La migración conserva el historial de pedidos, las bolsas guardadas, el acceso de administración y los enlaces anteriores.
 
@@ -48,6 +50,16 @@ El [dominio de envío en Resend](https://resend.com/domains) es `celisajoyas.com
 En Railway, guarda `RESEND_API_KEY` con una [clave de solo envío](https://resend.com/docs/dashboard/api-keys/introduction) limitada al dominio y configura `RESEND_FROM=pedidos@celisajoyas.com`. Mantén `ORDER_EMAILS_ENABLED=0` durante la preparación. Solo con la autorización para enviar y SumUp en producción se activa `ORDER_EMAILS_ENABLED=1`. Las pruebas de Sandbox siguen aisladas.
 
 Se genera un aviso por pago verificado, otro al registrar el primer número de seguimiento y otro al confirmar la entrega. Las correcciones posteriores del número no envían un segundo mensaje. Los pedidos previos a la activación no generan avisos retroactivos. En el detalle del pedido, **Aceptado por Resend** indica que la API aceptó el envío. La entrega final se consulta en [Emails](https://resend.com/emails).
+
+| Aviso al comprador | Cuándo se prepara |
+| --- | --- |
+| Pago rechazado | Una vez por pedido, con enlace al comprobante privado mientras siga vigente. Si cambia el estado o vence el plazo, se omite cualquier reintento del correo pendiente. |
+| Pedido cancelado | Después de desactivar en SumUp un pedido pendiente desde el panel. |
+| Pedido vencido | Cuando SumUp confirma el vencimiento sin pagos exitosos o en curso. |
+| Solicitud de devolución recibida | Una vez por solicitud registrada, con el monto solicitado. El motivo queda en el panel. |
+| Reembolso confirmado | Al aumentar el importe confirmado por SumUp, con el abono nuevo y el acumulado. Una solicitud, una respuesta pendiente y un contracargo no lo generan. |
+
+Para revisar estos cinco avisos en Sandbox, abre **Monitoreo → Correo** y despliega **Vista previa del correo**. Se conserva el texto de prueba con un marcador en lugar del enlace privado, sin ponerlo en la cola de Resend. Las simulaciones están separadas de los pedidos reales.
 
 Para avisar a la tienda de cada venta, configura `SALES_NOTIFY_TO` en las variables privadas de Railway con una sola dirección de correo. Al confirmar el pago se prepara un mensaje independiente con el número de pedido, el total y el enlace al panel. Usa la misma activación de producción que los correos a clientes. Si falta el destino, solo se generan correos para el cliente. Si el destino cambia, los avisos internos pendientes quedan en **Revisar** y no se envían al buzón anterior ni al nuevo.
 

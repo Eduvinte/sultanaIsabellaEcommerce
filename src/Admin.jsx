@@ -254,13 +254,13 @@ export default function Admin() {
             : data.sumupLive ? <p className="notice">Cobros reales en CLP · SumUp confirma los pagos.</p>
             : data.currency === 'CLP' && !data.flowEnabled && <p className="notice">Los pedidos nuevos se confirman manualmente.</p>}
           {data.mailStatus?.configured && <p className="notice">{data.mailStatus.enabled
-            ? 'Resend · Avisos de pago, seguimiento y entrega activos.'
+            ? 'Resend · Avisos de pago, cancelación, vencimiento, entrega y devoluciones activos.'
             : 'Resend configurado · El envío de correos a clientes está pausado.'}</p>}
           <OrderTable rows={data.orders} select={row => setModal({ type: 'order', row })} />
         </>}
         {modal?.type === 'edit' && <Editor resource={active} row={modal.row} data={data} close={close} complete={complete} />}
         {modal?.type === 'delete' && <ConfirmDelete resource={active} row={modal.row} close={close} complete={complete} />}
-        {modal?.type === 'order' && <OrderDetail row={modal.row} flowEnabled={data.flowEnabled} close={close} complete={complete} />}
+        {modal?.type === 'order' && <OrderDetail row={modal.row} flowEnabled={data.flowEnabled} sumupLive={data.sumupLive} close={close} complete={complete} />}
       </>}
     </main>
   </div>;

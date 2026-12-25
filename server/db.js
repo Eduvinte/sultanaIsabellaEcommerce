@@ -54,6 +54,12 @@ db.exec(`
     state TEXT NOT NULL DEFAULT 'Pendiente', deadline TEXT NOT NULL, checked_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS sumup_pending ON sumup_payments(state, merchant, checked_at);
+  CREATE TABLE IF NOT EXISTS order_returns (
+    id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES sumup_payments(order_id),
+    amount INTEGER NOT NULL CHECK(amount > 0), baseline INTEGER NOT NULL,
+    reason TEXT NOT NULL, created INTEGER NOT NULL, closed INTEGER, resolution TEXT
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS order_open_return ON order_returns(order_id) WHERE closed IS NULL;
   CREATE TABLE IF NOT EXISTS order_mail (
     id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id),
     event TEXT NOT NULL, payload TEXT, created INTEGER NOT NULL,
@@ -88,6 +94,12 @@ export function transaction(work) {
 
 // Los pedidos previos conservan su importe sin asumir un método de entrega.
 transaction(() => {
+  const payments = db.prepare('PRAGMA table_info(sumup_payments)').all().map(c => c.name);
+  for (const [name, type] of Object.entries({
+    declined: 'INTEGER NOT NULL DEFAULT 0', tx_id: 'TEXT', refunded: 'INTEGER NOT NULL DEFAULT 0'
+  })) {
+    if (!payments.includes(name)) db.exec('ALTER TABLE sumup_payments ADD COLUMN ' + name + ' ' + type);
+  }
   for (const table of ['orders', 'sumup_sandbox_orders']) {
     const columns = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name);
     for (const [name, type] of Object.entries({

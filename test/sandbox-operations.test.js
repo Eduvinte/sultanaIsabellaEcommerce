@@ -11,7 +11,8 @@ const merchant = 'MTEST001';
 Object.assign(process.env, {
   DATA_DIR: dir, DEMO_CATALOG: '1', RAILWAY_SERVICE_ID: '', CURRENCY: 'CLP', STORE_PREVIEW: '1',
   PUBLIC_ORIGIN: 'https://example.test', SUMUP_ENV: 'sandbox', SUMUP_SANDBOX_ENABLED: '1',
-  SUMUP_API_KEY: 'test', SUMUP_MERCHANT_CODE: merchant, FLOW_ENABLED: '0'
+  SUMUP_API_KEY: 'test', SUMUP_MERCHANT_CODE: merchant, FLOW_ENABLED: '0',
+  ORDER_EMAILS_ENABLED: '1', RESEND_API_KEY: 'mock', RESEND_FROM: 'pedidos@celisajoyas.com'
 });
 const { db } = await import('../server/db.js');
 const { createSandboxOrder, refreshSandboxOrder, sandboxAction, reconcileSandbox, sumupWebhook } = await import('../server/sumup.js');
@@ -87,6 +88,7 @@ const action = (ref, action, body = {}) => sandboxAction(ref, { ...body, action 
 const request = (ref, id, amount = 268200, more = {}) => action(ref, 'request', { id, amount, reason: 'Prueba local', ...more });
 const due = ref => db.prepare('UPDATE sumup_operations SET next_check=0 WHERE reference=?').run(ref);
 const view = ref => details(read(ref));
+const previews = (ref, title) => history(ref).filter(e => e.mail?.startsWith(title + ' · ' + ref));
 
 test('un aviso perdido se recupera aunque no vuelva el comprador, se reintenta un rechazo y se libera al vencer', async t => {
   const api = provider(t);
@@ -99,16 +101,25 @@ test('un aviso perdido se recupera aunque no vuelva el comprador, se reintenta u
   assert.equal(view(ref).state, 'FAILED');
   assert.equal(view(ref).inventory, 'RELEASED');
   assert.equal(view(ref).attempts[0].reason, 'DECLINED');
+  const [notice] = previews(ref, 'Pago rechazado');
+  assert.match(notice.mail, /Revisar pedido y reintentar/);
+  assert.doesNotMatch(notice.mail, /DECLINED|checkout.sumup|#pago=/);
   assert.equal((await action(ref, 'retry')).checkoutUrl, api.co.hosted_checkout_url);
   assert.equal(api.payments.length, 1);
   assert.equal(view(ref).inventory, 'RESERVED');
   api.co.status = 'EXPIRED';
   assert.equal((await refreshSandboxOrder(ref)).inventory, 'RELEASED');
+  assert.equal(previews(ref, 'Pago rechazado').length, 1);
+  assert.equal(previews(ref, 'Pedido vencido').length, 1);
   const retry = await action(ref, 'retry', { token: randomUUID() });
   assert.equal(retry.parent, ref);
   assert.equal((await action(ref, 'retry', { token: randomUUID() })).reference, retry.reference);
   assert.equal(api.payments.length, 2);
   assert.equal((await action(retry.reference,'cancel')).state, 'CANCELLED');
+  assert.equal(previews(retry.reference, 'Pedido cancelado').length, 1);
+  assert.equal(previews(retry.reference, 'Pedido vencido').length, 0);
+  assert.equal(before.mailStatus.enabled, false);
+  assert.equal(db.prepare('SELECT count(*) n FROM order_mail').get().n, 0);
   assert.equal(allocations().stock.get(2), undefined);
 });
 
@@ -147,12 +158,16 @@ test('entrega, devolución por pieza con cupón, reposición única y reembolso 
   const id = randomUUID();
   await assert.rejects(request(ref, id, 149000, { product: 2, quantity: 1 }));
   await request(ref, id, 134100, { product: 2, quantity: 1 });
+  const [notice] = previews(ref, 'Solicitud de devolución recibida');
+  assert.match(notice.mail, /1\.341 CLP/);
+  assert.doesNotMatch(notice.mail, /Prueba local|Reembolso confirmado/);
   await assert.rejects(request(ref, randomUUID()));
   await action(ref, 'approve', { id });
   await assert.rejects(action(ref, 'refund', { id }));
   await action(ref, 'receive', { id, restock: true });
   await assert.rejects(action(ref, 'receive', { id, restock: true }));
   assert.equal(allocations().stock.get(2), 1);
+  assert.equal(previews(ref, 'Reembolso confirmado').length, 0);
   const results = await Promise.allSettled([action(ref, 'refund', { id }), action(ref, 'refund', { id })]);
   assert.equal(results.filter(r=>r.status==='fulfilled').length, 1);
   assert.deepEqual(api.refunds, [{ amount: 1341 }]);
@@ -166,6 +181,10 @@ test('entrega, devolución por pieza con cupón, reposición única y reembolso 
   assert.equal(view(ref).state, 'REFUNDED');
   assert.equal(view(ref).shipping, 'DELIVERED');
   assert.equal(view(ref).refunded, 268200);
+  const refunds = previews(ref, 'Reembolso confirmado');
+  assert.equal(refunds.length, 2);
+  assert.match(refunds[0].mail, /1\.341 CLP[\s\S]+2\.682 CLP/);
+  assert.equal(previews(ref, 'Solicitud de devolución recibida').length, 2);
   assert.equal(allocations().stock.get(2), 1);
   assert.ok(history(ref).some(e => e.kind === 'Devolución'));
 });
@@ -190,6 +209,7 @@ test('límites del proveedor, denegación, cuenta real bloqueada y respuesta per
   api.timeout = true;
   await assert.rejects(action(ref, 'refund', { id }));
   assert.equal(view(ref).returns[0].status, 'CHECK');
+  assert.equal(previews(ref, 'Reembolso confirmado').length, 0);
   await assert.rejects(action(ref, 'refund', { id }));
   assert.deepEqual(api.refunds, [{}]);
   assert.equal(view(ref).returns[0].status, 'CONFIRMED');
@@ -207,6 +227,7 @@ test('un reembolso externo se verifica aunque ya estaba pagado y se repita la no
   await sumupWebhook(hook);
   await sumupWebhook(hook);
   assert.equal(view(ref).refunded, 27500);
+  assert.equal(previews(ref, 'Reembolso confirmado').length, 1);
   assert.equal(view(ref).state, 'PARTIAL');
   api.tx.currency = 'USD';
   await assert.rejects(refreshSandboxOrder(ref));
@@ -242,6 +263,7 @@ test('un error definitivo del proveedor no confirma un reembolso ni repone la pi
   api.reject = true;
   await assert.rejects(action(ref, 'refund', { id }));
   assert.equal(view(ref).returns[0].status, 'FAILED');
+  assert.equal(previews(ref, 'Reembolso confirmado').length, 0);
   assert.equal(view(ref).refunded, 0);
   assert.equal(allocations().stock.get(2), 2);
   api.reject = false;

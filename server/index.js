@@ -12,7 +12,7 @@ import {
   sandboxAction, reconcileSandbox
 } from './sumup.js';
 import { allocations, history } from './sandbox-ledger.js';
-import { liveReceipt, liveWebhook, reconcileLive, refreshLive } from './sumup-live.js';
+import { cancelLive, liveReceipt, liveWebhook, reconcileLive, recordLiveReturn, refreshLive } from './sumup-live.js';
 import { deliverNext, mailStatus } from './mail.js';
 import { saveOrderDispatch, saveShippingSettings } from './shipping.js';
 import { adminLink, callback, placeOrder, receipt, reconcile, refreshPayment } from './payments.js';
@@ -126,8 +126,16 @@ app.patch('/api/admin/orders/:id', (req, res) => {
 app.post('/api/admin/orders/:id/flow', async (req, res) => res.json(await adminLink(idOf(req))));
 app.post('/api/admin/orders/:id/flow/refresh', async (req, res) => res.json(await refreshPayment(idOf(req))));
 app.post('/api/admin/orders/:id/sumup/refresh', async (req, res) => {
-  const { state } = await refreshLive(idOf(req));
+  const { state, refunded } = await refreshLive(idOf(req));
+  res.json({ state, refunded });
+});
+app.post('/api/admin/orders/:id/sumup/cancel', async (req, res) => {
+  const { state } = await cancelLive(idOf(req), req.body?.reference);
   res.json({ state });
+});
+app.post('/api/admin/orders/:id/sumup/returns', (req, res) => {
+  recordLiveReturn(idOf(req), req.body || {});
+  res.sendStatus(204);
 });
 app.post('/api/admin/images', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length) reject('Selecciona una imagen JPG, PNG o WebP.');

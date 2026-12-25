@@ -1,4 +1,4 @@
-import { hostedUrl, sumupRequest, SumUpError, uuid } from './sumup-client.js';
+import { declinedCheckout, hostedUrl, refundSummary, sumupRequest, SumUpError, unpaidCheckout, uuid } from './sumup-client.js';
 import { shopName, shopPrefix } from '../shared/brand.js';
 import { randomBytes } from 'node:crypto';
 import { db, transaction } from './db.js';
@@ -150,28 +150,10 @@ function interpret(row, tx, code) {
       tx.currency !== 'CLP' || tx.amount !== total(row) / 100 || (row.tx_id && tx.id !== row.tx_id)) {
     throw new SumUpError('La transacción de SumUp no coincide con el pago.');
   }
-  const events = tx.events || [];
-  const refunds = events.filter(e => e.type === 'REFUND');
-  const completed = refunds.filter(e => ['REFUNDED','SUCCESSFUL','RECONCILED'].includes(e.status));
-  const sum = completed.reduce((a, e) => a + e.amount, 0) * 100;
-  const amount = sum || (Number.isSafeInteger(tx.refunded_amount) ? tx.refunded_amount * 100 : 0);
-  if (completed.some(e => !Number.isSafeInteger(e.amount) || e.amount <= 0 || (e.transaction_id && e.transaction_id !== tx.id)) ||
-      !Number.isSafeInteger(amount) || amount > total(row) || amount < row.refunded) {
-    throw new SumUpError('Los movimientos de reembolso requieren revisión.');
-  }
+  const { state, refunded: amount } = refundSummary(tx, total(row), row.refunded);
   const link = tx.links?.find(l => l.rel === 'refund');
   const min = link && Number.isSafeInteger(link.min_amount) ? Math.max(1, link.min_amount) * 100 : 100;
   const max = link && Number.isSafeInteger(link.max_amount) ? Math.min(total(row) - amount, link.max_amount * 100) : 0;
-  const charge = tx.simple_status === 'CHARGEBACK' || events.some(e => e.type === 'CHARGE_BACK' && e.status !== 'FAILED') ||
-    tx.transaction_events?.some(e => e.event_type === 'CHARGE_BACK' && e.status !== 'FAILED');
-  const pending = refunds.some(e => e.status === 'PENDING');
-  let state = 'PAID';
-  if (charge) state = 'DISPUTED';
-  else if (tx.status === 'CANCELLED' || tx.simple_status === 'CANCELLED') state = 'REVERSED';
-  else if (pending) state = 'REFUND_PENDING';
-  else if (amount === total(row)) state = 'REFUNDED';
-  else if (amount) state = 'PARTIAL';
-  else if (tx.status !== 'SUCCESSFUL' || ['REFUND_FAILED','REFUNDED','FAILED','NON_COLLECTION'].includes(tx.simple_status)) state = 'REVIEW';
   return { id: tx.id, code, state, refunded: amount, min, max };
 }
 
@@ -215,7 +197,10 @@ async function check(ref, actor) {
     const paid = data.status === 'PAID' || row.tx_id || row.transaction_code;
     const payment = paid && code ? await fetchTransaction(row, code) : {};
     if (success?.id && payment.id && success.id !== payment.id) throw new SumUpError('El identificador no coincide con la compra.');
-    const state = payment.state || (paid ? 'REVIEW' : data.status);
+    if (['FAILED','EXPIRED'].includes(data.status) && !unpaidCheckout(data)) {
+      throw new SumUpError('Hay un movimiento de pago por verificar.');
+    }
+    const state = payment.state || (paid ? 'REVIEW' : declinedCheckout(data) ? 'FAILED' : data.status);
     transaction(() => {
       if (!row.checkout_id) {
         db.prepare('UPDATE sumup_sandbox_orders SET checkout_id=?,checkout_url=? WHERE reference=?')
@@ -277,7 +262,7 @@ async function cancel(ref) {
   try {
     result = await sumup(checkoutPath + '/' + row.checkout_id, null, 'DELETE');
     verifyCheckout(row, result);
-    if (result.status === 'PAID' || result.transactions?.some(tx => tx.status === 'SUCCESSFUL')) {
+    if (result.status === 'PAID' || !unpaidCheckout(result)) {
       return check(ref, 'SumUp');
     }
   } catch (error) {

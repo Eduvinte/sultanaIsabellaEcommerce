@@ -5,6 +5,7 @@ import { integer, reject, text } from './commerce.js';
 import { lineRefund, openReturn, refundable, shipments, states } from '../shared/sandbox.js';
 import { money } from '../shared/catalog.js';
 import { dispatchInfo, unpackDelivery } from './shipping.js';
+import { previewMail } from './mail.js';
 
 // Las tablas de prueba no escriben en orders, products ni coupons.
 db.exec(`
@@ -32,6 +33,9 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS sumup_history ON sumup_activity(reference,id);
 `);
+if (!db.prepare('PRAGMA table_info(sumup_operations)').all().some(c => c.name === 'decline_preview')) {
+  db.exec('ALTER TABLE sumup_operations ADD COLUMN decline_preview INTEGER NOT NULL DEFAULT 0');
+}
 
 export const now = () => new Date().toISOString();
 export const admin = process.env.ADMIN_EMAIL || 'Administración';
@@ -46,10 +50,23 @@ export const total = row => row.subtotal - row.discount + row.shipping_fee;
 const requests = ref => db.prepare('SELECT * FROM sumup_returns WHERE reference=? ORDER BY rowid DESC').all(ref);
 
 export function log(ref, kind, message, actor = 'Sistema', preview = false) {
-  const mail = preview ? shopName + ' · Prueba ' + ref + '\n\n' + message +
+  const mail = typeof preview === 'string' ? preview : preview ? shopName + ' · Prueba ' + ref + '\n\n' + message +
     '\n\nSimulación de compra. No se movió dinero real.' : null;
   db.prepare('INSERT INTO sumup_activity(reference,kind,message,actor,created,mail) VALUES (?,?,?,?,?,?)')
     .run(ref, kind, message, actor, now(), mail);
+}
+
+function previewPayment(row, state, refunded) {
+  const event = { FAILED: 'declined', CANCELLED: 'cancelled', EXPIRED: 'expired' }[state];
+  if (event === 'declined') {
+    if (!row.checkout_url || !(Date.parse(row.deadline) > Date.now()) || row.decline_preview) return false;
+    db.prepare('UPDATE sumup_operations SET decline_preview=1 WHERE reference=?').run(row.reference);
+  }
+  if (event) return previewMail(row, event);
+  if (['PARTIAL','REFUNDED'].includes(state) && refunded > row.refunded) {
+    return previewMail({ ...row, refunded }, 'refund', refunded - row.refunded);
+  }
+  return state === 'PAID' && !row.tx_id;
 }
 
 export function history(ref, before = Number.MAX_SAFE_INTEGER) {
@@ -151,7 +168,7 @@ export function changePayment(ref, state, actor, payment = {}) {
     WHERE reference=?`).run(state, ['UNKNOWN','ERROR'].includes(state) ? null : now(), payment.code ?? null, ref);
   if (row.state !== state || refunded !== row.refunded) {
     const amount = refunded ? ' · Reembolsado ' + money(refunded, 'CLP') : ' · Total ' + money(total(row), 'CLP');
-    log(ref, 'Pago', states[state] + amount, actor, true);
+    log(ref, 'Pago', states[state] + amount, actor, previewPayment(row, state, refunded));
   }
   if (inventory !== row.inventory) log(ref, 'Inventario', {
     SOLD: 'Venta descontada del inventario de prueba.', RELEASED: 'Reserva o venta liberada en Sandbox.',
@@ -237,7 +254,8 @@ export function requestReturn(ref, body) {
     db.prepare(`INSERT INTO sumup_returns(id,reference,amount,baseline,reason,product,quantity,physical,status,created,updated,actor)
       VALUES (?,?,?,?,?,?,?,?,'REQUESTED',?,?,?)`).run(body.id, ref, body.amount, row.refunded, reason,
       body.product ?? null, quantity, Number(physical), stamp, stamp, admin);
-    log(ref, 'Devolución', 'Solicitud por ' + money(body.amount, 'CLP') + ' · ' + reason, admin, true);
+    log(ref, 'Devolución', 'Solicitud por ' + money(body.amount, 'CLP') + ' · ' + reason, admin,
+      previewMail(row, 'returned', body.amount));
     return details(read(ref));
   });
 }

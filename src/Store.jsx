@@ -55,17 +55,23 @@ function PaymentResult({ receipt, close, paid }) {
 
   const success = payment?.state === 'Pagado';
   const pending = payment?.state === 'Pendiente';
+  const declined = pending && payment.declined && payment.checkoutUrl;
+  const title = payment?.refunded > 0 ? 'Reembolso confirmado' : success ? 'Pago confirmado'
+    : declined ? 'Pago rechazado' : pending ? 'Pago en verificación'
+    : payment?.state === 'Vencido' ? 'Pedido vencido' : payment?.state === 'Cancelado' ? 'Pedido cancelado' : 'Pago no completado';
   return <Dialog title={'Pago con ' + provider} onClose={close}>
     <div className="cart-empty" aria-live="polite">
       {payment ? <>
         {success && <span className="success-icon"><Check /></span>}
-        <h3>{success ? 'Pago confirmado' : pending ? 'Pago en verificación' : 'Pago no completado'}</h3>
+        <h3>{title}</h3>
         <p><strong>{payment.reference}</strong> · {money(payment.total, payment.currency)} CLP</p>
-        <p>{success ? 'Gracias por tu compra. Te contactaremos para coordinar la entrega.'
+        <p>{payment.refunded > 0 ? 'Total reembolsado por SumUp · ' + money(payment.refunded, payment.currency) + ' CLP'
+          : success ? 'Gracias por tu compra. Te contactaremos para coordinar la entrega.'
+          : declined ? 'SumUp rechazó el último intento. Si aún no pagaste, puedes volver a intentarlo con este pedido.'
           : pending ? 'Estamos esperando la confirmación de ' + provider + '. Guarda tu referencia y evita repetir el pago.'
           : 'El pedido se canceló. Puedes volver a intentarlo desde tu bolsa.'}</p>
         {sumup && pending && payment.checkoutUrl && !error &&
-          <a className="text-link" href={payment.checkoutUrl}>Si aún no pagaste, continúa en SumUp</a>}
+          <a className="text-link" href={payment.checkoutUrl}>{declined ? 'Reintentar en SumUp' : 'Si aún no pagaste, continúa en SumUp'}</a>}
       </> : !error && <p>Consultando el estado de tu pago…</p>}
       <ErrorText>{error}</ErrorText>
       {error && <button className="text-link" onClick={() => setAttempt(n => n + 1)}>Verificar otra vez</button>}

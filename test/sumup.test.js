@@ -61,12 +61,14 @@ test('SumUp solo en vista previa, con sesión administrativa y comercio Sandbox 
   const event = { id, event_type: 'CHECKOUT_STATUS_CHANGED', status: 'PAID' };
   assert.equal((await get('/catalog')).sumupSandbox, false);
   assert.equal((await post(path, basket)).status, 401);
+  for (const action of ['returns','cancel']) assert.equal((await post('/admin/orders/1/sumup/' + action)).status, 401);
   assert.equal((await post('/orders', basket)).status, 403);
   assert.equal((await post(hook, event)).status, 404);
   const login = await post('/login', { email, password });
   assert.equal(login.status, 200);
   cookie = login.headers.get('set-cookie').split(';')[0];
   assert.equal((await get('/catalog')).sumupSandbox, true);
+  for (const action of ['returns','cancel']) assert.equal((await post('/admin/orders/1/sumup/' + action)).status, 403);
   const before = await get('/admin');
   assert.equal((await post(path, basket, 'https://external.example.test')).status, 403);
   assert.equal((await post(path, { ...basket, expectedTotal: 100 })).status, 409);

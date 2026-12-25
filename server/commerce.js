@@ -7,7 +7,7 @@ import { categories } from '../shared/catalog.js';
 import { db, transaction } from './db.js';
 import { enabled as flowEnabled, environment } from './flow.js';
 import { liveMerchant, liveRequested, sumupLive } from './sumup-config.js';
-import { mailHistory, mailStatus, queueMail } from './mail.js';
+import { mailHistory, mailStatus, omitDecline, queueMail } from './mail.js';
 
 const currency = process.env.CURRENCY || 'MXN';
 const preview = process.env.STORE_PREVIEW === '1' || (liveRequested && !sumupLive);
@@ -71,11 +71,13 @@ export function adminData() {
     coupons: db.prepare('SELECT * FROM coupons ORDER BY id DESC').all().map(row => ({ ...row, live: isLive(row) })),
     orders: db.prepare(`
       SELECT o.*, COALESCE(s.state, f.state) AS payment_state, f.flow_order, f.environment,
-        s.order_id IS NOT NULL AS sumup_payment, s.transaction_code AS sumup_code
+        s.order_id IS NOT NULL AS sumup_payment, s.transaction_code AS sumup_code,
+        s.declined, s.refunded
       FROM orders o LEFT JOIN flow_payments f ON f.order_id = o.id
       LEFT JOIN sumup_payments s ON s.order_id = o.id ORDER BY o.id DESC
     `).all().map(({ token, lines, ...row }) => ({ ...row, ...unpackDelivery(row), lines: JSON.parse(lines),
-      mail: row.sumup_payment ? mailHistory(row.id) : [] }))
+      mail: row.sumup_payment ? mailHistory(row.id) : [],
+      returns: row.sumup_payment ? db.prepare('SELECT * FROM order_returns WHERE order_id=? ORDER BY created DESC').all(row.id) : [] }))
   };
 }
 
@@ -298,8 +300,12 @@ function changeStatus(id, status) {
 
 export function setOrderStatus(id, status) {
   transaction(() => {
-    const live = db.prepare('SELECT state FROM sumup_payments WHERE order_id = ?').get(id);
+    const live = db.prepare('SELECT state,refunded FROM sumup_payments WHERE order_id = ?').get(id);
     if (live && !(live.state === 'Pagado' && status === 'Entregado')) reject('El estado de pago se verifica con SumUp.', 409);
+    if (live && live.refunded > 0) {
+      const row = requireRow('orders', id);
+      if (live.refunded >= row.subtotal - row.discount + row.shipping_fee) reject('El pago ya fue reembolsado.', 409);
+    }
     const payment = db.prepare('SELECT state FROM flow_payments WHERE order_id = ?').get(id);
     if (payment && !(payment.state === 'Pagado' && status === 'Entregado')) {
       reject('El estado de pago se verifica con Flow.', 409);
@@ -308,12 +314,15 @@ export function setOrderStatus(id, status) {
   });
 }
 
-export function settleSumup(id, state, code = null) {
+export function settleSumup(id, state, code = null, txId = null) {
   transaction(() => {
-    const updated = db.prepare(`UPDATE sumup_payments SET state=?, transaction_code=?, checked_at=?
-      WHERE order_id=? AND state='Pendiente' AND merchant=?`).run(state, code, Date.now(), id, liveMerchant);
-    if (updated.changes) changeStatus(id, state === 'Pagado' ? 'Confirmado' : 'Cancelado');
-    if (updated.changes && state === 'Pagado') queueMail(id, 'paid');
+    const updated = db.prepare(`UPDATE sumup_payments SET state=?, transaction_code=?, tx_id=?, declined=0, checked_at=?
+      WHERE order_id=? AND state='Pendiente' AND merchant=?`).run(state, code, txId, Date.now(), id, liveMerchant);
+    if (!updated.changes) return;
+    changeStatus(id, state === 'Pagado' ? 'Confirmado' : 'Cancelado');
+    omitDecline(id);
+    const event = { Pagado: 'paid', Vencido: 'expired', Cancelado: 'cancelled' }[state];
+    if (event) queueMail(id, event);
   });
 }
 

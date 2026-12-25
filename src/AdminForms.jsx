@@ -181,7 +181,45 @@ export function ConfirmDelete({ resource, row, close, complete }) {
   </Dialog>;
 }
 
-export function OrderDetail({ row, flowEnabled, close, complete }) {
+function Returns({ row, busy, submit }) {
+  const [requestId] = useState(() => crypto.randomUUID());
+  const remaining = deliveryTotal(row) - row.refunded;
+  const open = row.returns.find(item => !item.closed);
+  function request(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    submit('returns', { id: requestId, action: 'request', baseline: row.refunded,
+      amount: toCents(form.get('amount')), reason: form.get('reason') });
+  }
+  return <section className="flow-controls">
+    <strong>Devoluciones · Reembolsado {money(row.refunded, 'CLP')}</strong>
+    {row.returns.map(item => <div className="order-meta" key={item.id}>
+      <strong>{item.resolution || 'Solicitud recibida'} · {money(item.amount, 'CLP')}</strong>
+      <span>{item.reason}</span>
+    </div>)}
+    {remaining > 0 && <button className="button secondary" disabled={busy}
+      onClick={() => submit('refresh')}>Verificar reembolsos en SumUp</button>}
+    {open ? <>
+      <p>Gestiona el reembolso en SumUp. La tienda avisa al cliente cuando comprueba el movimiento.</p>
+      {row.refunded !== open.baseline && <p>El monto devuelto difiere del solicitado. Revisa el saldo en SumUp.</p>}
+      <button className="text-link" disabled={busy} onClick={() => {
+        if (window.confirm('¿Cerrar esta solicitud? El saldo y el inventario se mantendrán sin cambios.')) {
+          submit('returns', { id: open.id, action: 'close' });
+        }
+      }}>Cerrar solicitud manualmente</button>
+    </> : remaining > 0 && <details>
+      <summary>Registrar solicitud de devolución</summary>
+      <form className="flow-controls" onSubmit={request}>
+        <p>Registra aquí una solicitud recibida del cliente. El reembolso se tramita por separado en SumUp.</p>
+        <Field label="Monto solicitado en CLP"><input type="number" required min="1" max={remaining / 100} name="amount" /></Field>
+        <Field label="Motivo interno"><textarea required maxLength="300" name="reason" /></Field>
+        <button className="button" disabled={busy}>Registrar solicitud</button>
+      </form>
+    </details>}
+  </section>;
+}
+
+export function OrderDetail({ row, flowEnabled, sumupLive, close, complete }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState('');
@@ -197,9 +235,23 @@ export function OrderDetail({ row, flowEnabled, close, complete }) {
     }
   }
   const payment = row.payment_state || (link && 'Pendiente');
-  const statuses = payment ? (row.status === 'Confirmado' ? ['Entregado'] : [])
+  const fullyRefunded = row.refunded > 0 && row.refunded === deliveryTotal(row);
+  const statuses = payment ? (row.status === 'Confirmado' && !fullyRefunded ? ['Entregado'] : [])
     : row.status === 'Pendiente' ? ['Confirmado', 'Cancelado'] : row.status === 'Confirmado' ? ['Entregado', 'Cancelado'] : [];
   const provider = row.sumup_payment ? 'SumUp' : 'Flow';
+  async function sumupAction(path, body) {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api('/admin/orders/' + row.id + '/sumup/' + path, { method: 'POST', body });
+      if (path === 'returns') await complete(body.action === 'close' ? 'Solicitud cerrada.' : 'Solicitud registrada.');
+      else if (path === 'refresh') await complete('Total reembolsado en SumUp · ' + money(result.refunded, 'CLP'));
+      else await complete('SumUp · ' + result.state);
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
   async function managePayment(refresh = false) {
     setBusy(true);
     setError('');
@@ -233,11 +285,12 @@ export function OrderDetail({ row, flowEnabled, close, complete }) {
     <p><strong>Total {money(deliveryTotal(row), row.currency)}</strong></p>
     <p>Estado actual · {row.status}</p>
     {row.mail?.length > 0 && <div className="order-meta"><strong>Correos del pedido</strong>
-      {row.mail.map(m => <span key={m.title}>{m.title} · {m.state}</span>)}
+      {row.mail.map((m,i) => <span key={i}>{m.title} · {m.state}</span>)}
     </div>}
-    {row.delivery && row.delivery.method !== 'pickup' && ['Confirmado','Entregado'].includes(row.status) &&
+    {!fullyRefunded && row.delivery && row.delivery.method !== 'pickup' && ['Confirmado','Entregado'].includes(row.status) &&
       <DispatchEditor row={row} save={dispatch} disabled={busy} label="Guardar despacho" />}
     {payment && <p>{provider} · {payment}{row.sumup_code && ' · ' + row.sumup_code}{row.flow_order && ' · N.º ' + row.flow_order}{row.environment === 'sandbox' && ' (prueba)'}</p>}
+    {sumupLive && !!row.sumup_payment && payment === 'Pagado' && <Returns row={row} busy={busy} submit={sumupAction}/>}
     {row.status === 'Pendiente' && row.currency === 'CLP' && deliveryTotal(row) > 0 &&
       <div className="flow-controls">
         {flowEnabled && !row.sumup_payment && !link && <>
@@ -254,6 +307,14 @@ export function OrderDetail({ row, flowEnabled, close, complete }) {
           }}>{copied ? 'Enlace copiado' : 'Copiar enlace'}</button>
         </>}
         {payment && <button className="text-link" disabled={busy} onClick={() => managePayment(true)}>Verificar pago en {provider}</button>}
+        {sumupLive && !!row.sumup_payment && payment === 'Pendiente' && <>
+          {!!row.declined && <p>Último intento rechazado. El pedido sigue reservado.</p>}
+          <button className="text-link" disabled={busy} onClick={() => {
+            if (window.confirm('¿Cancelar ' + row.reference + ' y desactivar el enlace de pago en SumUp? Se liberará la reserva.')) {
+              sumupAction('cancel', { reference: row.reference });
+            }
+          }}>Cancelar pedido pendiente</button>
+        </>}
       </div>}
     <ErrorText>{error}</ErrorText>
     {statuses.length > 0 && <form className="order-update" onSubmit={save}>

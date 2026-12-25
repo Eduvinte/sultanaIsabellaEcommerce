@@ -75,8 +75,10 @@ export function dispatchInfo(input) {
 }
 
 export function saveOrderDispatch(id, input) {
-  const order = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+  const order = db.prepare(`SELECT o.*, s.refunded FROM orders o LEFT JOIN sumup_payments s ON o.id=s.order_id
+    WHERE o.id=?`).get(id);
   if (!order || !['Confirmado','Entregado'].includes(order.status) || !order.delivery ||
+      (order.refunded > 0 && order.refunded >= order.subtotal - order.discount + order.shipping_fee) ||
       unpackDelivery(order).delivery.method === 'pickup') reject('Este pedido no admite despacho.', 409);
   const dispatch = dispatchInfo(input);
   transaction(() => {
