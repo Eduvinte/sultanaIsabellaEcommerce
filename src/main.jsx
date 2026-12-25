@@ -11,6 +11,8 @@ try { migrateStorage(localStorage, sessionStorage); } catch { /* Almacenamiento 
 const path = window.location.pathname.replace(/\/$/, '');
 const isAdmin = path === '/admin';
 const isInfo = path === '/informacion';
+const invitation = isAdmin && /^#invitacion=([a-f0-9]{64})$/.exec(window.location.hash)?.[1];
+if (invitation) history.replaceState(null, '', '/admin');
 if (isAdmin) document.title = 'Administración · ' + shopName;
 if (isInfo) document.title = 'Información de compra · ' + shopName;
-createRoot(document.getElementById('root')).render(isAdmin ? <Admin /> : isInfo ? <StoreInfo /> : <Store />);
+createRoot(document.getElementById('root')).render(isAdmin ? <Admin invitation={invitation} /> : isInfo ? <StoreInfo /> : <Store />);

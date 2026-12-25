@@ -112,15 +112,29 @@ function OrderTable({ rows, select }) {
   </div>;
 }
 
-function Login({ afterLogin }) {
+function Login({ invitation, afterLogin }) {
+  const [activating, setActivating] = useState(Boolean(invitation));
+  const [activatedEmail, setActivatedEmail] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   async function submit(event) {
     event.preventDefault();
     setError('');
-    setBusy(true);
     const body = Object.fromEntries(new FormData(event.currentTarget));
+    if (activating && body.password !== body.repeat) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+    setBusy(true);
     try {
+      if (activating) {
+        await api('/activate-admin', { method: 'POST', body: {
+          token: invitation, email: body.email, password: body.password
+        } });
+        setActivatedEmail(body.email);
+        setActivating(false);
+        return;
+      }
       await api('/login', { method: 'POST', body });
       afterLogin();
     } catch (error) {
@@ -133,19 +147,28 @@ function Login({ afterLogin }) {
     <a href="/" className="text-link login-back"><ArrowLeft size={17} /> Volver a la tienda</a>
     <section className="login-card">
       <Brand stacked />
-      <h1>Administración</h1>
-      <form onSubmit={submit}>
-        <Field label="Correo electrónico"><input required type="email" name="email" autoComplete="username" /></Field>
-        <Field label="Contraseña"><input required type="password" name="password" autoComplete="current-password" /></Field>
+      <h1>{activating ? 'Activa tu cuenta' : 'Administración'}</h1>
+      {activating && <p>Escribe el correo al que llegó la invitación y elige una contraseña de al menos 12 caracteres.</p>}
+      {activatedEmail && <p className="notice" role="status">Cuenta activada. Inicia sesión con tu nueva contraseña.</p>}
+      <form key={activating ? 'activate' : 'login'} onSubmit={submit}>
+        <Field label="Correo electrónico"><input required type="email" name="email" autoComplete="username" defaultValue={activatedEmail} /></Field>
+        <Field label={activating ? 'Nueva contraseña' : 'Contraseña'}><input required type="password" name="password"
+          minLength={activating ? 12 : undefined} maxLength={512} autoComplete={activating ? 'new-password' : 'current-password'} /></Field>
+        {activating && <Field label="Repite la contraseña"><input required type="password" name="repeat" minLength={12} maxLength={512} autoComplete="new-password" /></Field>}
         <ErrorText>{error}</ErrorText>
-        <button className="button" disabled={busy}>{busy ? 'Entrando…' : 'Iniciar sesión'}</button>
+        <button className="button" disabled={busy}>{activating ? (busy ? 'Activando…' : 'Crear contraseña') : (busy ? 'Entrando…' : 'Iniciar sesión')}</button>
+        {activating && <button type="button" className="text-link" disabled={busy} onClick={() => {
+          setError('');
+          setActivating(false);
+        }}>Ya tengo una cuenta</button>}
       </form>
     </section>
   </main>;
 }
 
-export default function Admin() {
-  const [signedIn, setSignedIn] = useState(null);
+export default function Admin({ invitation }) {
+  const [signedIn, setSignedIn] = useState(invitation ? false : null);
+  const [invite, setInvite] = useState(invitation);
   const [data, setData] = useState(null);
   const [active, setActive] = useState(() => {
     const query = new URLSearchParams(location.search);
@@ -179,7 +202,7 @@ export default function Admin() {
       }
     }
   }
-  useEffect(() => { checkSession(); }, []);
+  useEffect(() => { if (!invitation) checkSession(); }, [invitation]);
   useEffect(() => { if (signedIn) reload(); }, [signedIn]);
   useEffect(() => {
     if (!notice) return;
@@ -207,7 +230,7 @@ export default function Admin() {
   if (signedIn === null) return <main className="admin-loading">
     {error ? <><ErrorText>{error}</ErrorText><button className="text-link" onClick={checkSession}>Reintentar</button></> : <p role="status">Cargando administración…</p>}
   </main>;
-  if (!signedIn) return <Login afterLogin={() => setSignedIn(true)} />;
+  if (!signedIn) return <Login invitation={invite} afterLogin={() => { setInvite(null); setSignedIn(true); }} />;
 
   const edit = row => setModal({ type: 'edit', row });
   const remove = row => setModal({ type: 'delete', row });

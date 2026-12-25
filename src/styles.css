@@ -228,6 +228,7 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--jade); }
 .login-card { width: min(440px, 100%); padding: clamp(25px, 5vw, 45px); border: 1px solid var(--line); background: var(--paper); text-align: center; }
 .login-card .brand-stacked .star { color: var(--jade); }
 .login-card h1 { font: 530 clamp(32px, 4vw, 43px)/1.16 var(--serif); letter-spacing: -.04em; margin: 22px 0 19px; }
+.login-card > p { margin-bottom: 20px; line-height: 1.5; font-size: 15px; }
 .login-card form { display: grid; gap: 13px; text-align: left; }
 .login-card .button { margin-top: 4px; }
 .admin-loading { padding: var(--gutter); }

@@ -15,6 +15,18 @@ npm run dev
 - [Administración](http://127.0.0.1:5173/admin)
 - En el primer arranque local se crea `data/admin-inicial.txt` con el correo y una contraseña aleatoria. Si defines `ADMIN_EMAIL` y `ADMIN_PASSWORD`, usa esos valores.
 
+## Cuentas de administración
+
+La cuenta principal conserva sus credenciales y sesiones. Las cuentas adicionales gestionan la tienda desde `/admin`, cada una con su correo y contraseña. Solo la cuenta principal puede consultar, invitar y revocar accesos mediante la API. Estas operaciones requieren su sesión y las modificaciones requieren volver a introducir su contraseña.
+
+| Operación | Solicitud |
+| --- | --- |
+| Revisar invitaciones y cuentas | `GET /api/admin/accounts` |
+| Enviar una invitación | `POST /api/admin/invitations` con `email` de destino y `password` de la cuenta principal |
+| Revocar una cuenta adicional o una invitación | `POST /api/admin/accounts/:id/revoke` con `password` de la cuenta principal. También cierra las sesiones de esa cuenta. |
+
+La invitación usa el dominio HTTPS de `PUBLIC_ORIGIN` y el remitente configurado en Resend. Vence a las 24 horas. Se consume al guardar la contraseña y solo se conserva un resumen del código hasta ese momento. Una invitación vigente o una cuenta activa impiden otro envío al mismo correo. Si vence, la cuenta principal puede enviar una nueva. Si hay un error de red, revisa el envío en Resend antes de reintentar. Mantén las credenciales y enlaces de invitación fuera de registros y del repositorio.
+
 ## Probar la tienda
 
 El catálogo inicial contiene cuatro piezas de demostración con fotos generadas. La moneda local predeterminada es MXN y el servicio de Chile utiliza CLP. Hay una oferta en el collar y el código de prueba `CELISA10` descuenta 10 % de la bolsa. El precio de oferta se aplica primero. El código se calcula sobre el subtotal resultante.

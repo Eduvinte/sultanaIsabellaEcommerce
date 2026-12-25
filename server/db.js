@@ -81,6 +81,13 @@ db.exec(`
     id TEXT PRIMARY KEY, data BLOB NOT NULL
   );
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS admin_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE,
+    password_hash TEXT, invite_digest TEXT UNIQUE, invite_expires INTEGER,
+    invited_at INTEGER NOT NULL, activated_at INTEGER, mail_id TEXT,
+    CHECK ((password_hash IS NULL AND invite_digest IS NOT NULL AND invite_expires IS NOT NULL AND activated_at IS NULL)
+        OR (password_hash IS NOT NULL AND invite_digest IS NULL AND invite_expires IS NULL AND activated_at IS NOT NULL))
+  );
   CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 `);
 
@@ -98,6 +105,10 @@ export function transaction(work) {
 
 // Los pedidos previos conservan su importe sin asumir un método de entrega.
 transaction(() => {
+  // Las sesiones anteriores pertenecen a la única cuenta principal (admin_id nulo).
+  if (!db.prepare('PRAGMA table_info(sessions)').all().some(column => column.name === 'admin_id')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN admin_id INTEGER REFERENCES admin_accounts(id) ON DELETE CASCADE');
+  }
   const payments = db.prepare('PRAGMA table_info(sumup_payments)').all().map(c => c.name);
   for (const [name, type] of Object.entries({
     declined: 'INTEGER NOT NULL DEFAULT 0', tx_id: 'TEXT', refunded: 'INTEGER NOT NULL DEFAULT 0'

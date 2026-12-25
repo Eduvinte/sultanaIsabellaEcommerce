@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { db } from './db.js';
 import { authenticated, login, logout } from './auth.js';
+import { activateAdmin, inviteAdmin, listAdmins, revokeAdmin } from './admin-invitations.js';
 import { FlowError } from './flow.js';
 import {
   createSandboxOrder, refreshSandboxOrder, sandboxEnabled, sandboxOrders, SumUpError, sumupWebhook,
@@ -80,11 +81,15 @@ app.post('/api/sumup/live/receipt', async (req, res) => res.json(await liveRecei
 app.get('/api/session', (req, res) => res.json({ authenticated: authenticated(req) }));
 app.post('/api/login', login);
 app.post('/api/logout', logout);
+app.post('/api/activate-admin', activateAdmin);
 
 app.use('/api/admin', (req, _res, next) => {
   if (!authenticated(req)) reject('Inicia sesión para acceder al panel.', 401);
   next();
 });
+app.get('/api/admin/accounts', listAdmins);
+app.post('/api/admin/invitations', inviteAdmin);
+app.post('/api/admin/accounts/:id/revoke', revokeAdmin);
 app.get('/api/admin', (_req, res) => res.json({
   ...adminData(),
   sumupSandbox: sandboxEnabled, sandboxOrders: sandboxEnabled ? sandboxOrders() : [],
