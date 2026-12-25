@@ -16,6 +16,7 @@
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
     "@fontsource-variable/playfair-display": "^5.3.1",
+    "@fontsource/great-vibes": "5.3.1",
     "express": "5.2.1",
     "lucide-react": "0.460.0",
     "react": "19.2.7",

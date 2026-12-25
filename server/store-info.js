@@ -9,12 +9,13 @@ export function storeInfo(env, shipping) {
   const rut = env.SELLER_RUT?.trim();
   const address = env.SELLER_ADDRESS?.trim();
   const identified = Boolean(env.SELLER_PUBLIC === '1' && name && rut && address);
+  const seller = name === shopName ? shopName : [shopName, name].join(' · ');
   const sections = [
     {
       id: 'contacto', title: 'Contacto y vendedor',
       items: [
         ['Quién vende', identified
-          ? [shopName, name, 'RUT ' + rut, 'Domicilio legal en ' + address].join(' · ')
+          ? [seller, 'RUT ' + rut, 'Domicilio legal en ' + address].join(' · ')
           : shopName + ' prepara su colección en Colina, Región Metropolitana de Santiago, Chile.'],
         ['Cómo contactarnos', 'Para consultas o reclamos, escribe a contacto@celisajoyas.com. También puedes enviarnos un mensaje en Instagram a ' + instagramUrl],
         ['Ayuda con una compra', 'Para consultar un pedido o su seguimiento, escribe a pedidos@celisajoyas.com. Para cambios, retracto o garantía, usa devoluciones@celisajoyas.com. Indica tu número de pedido si lo tienes a mano. Nunca envíes claves ni datos de tu tarjeta.']

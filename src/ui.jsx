@@ -22,9 +22,9 @@ export function Star({ className = '' }) {
 }
 
 export function Brand({ stacked = false }) {
-  const [name, category] = shopName.toUpperCase().split(' ');
+  const [name, category] = shopName.split(' ');
   return <span className={'brand ' + (stacked ? 'brand-stacked' : '')}>
-    <Star /><span><strong>{name}</strong><small>{category}</small></span>
+    <Star /><span><strong>{name}</strong><small>{category.toUpperCase()}</small></span>
   </span>;
 }
 

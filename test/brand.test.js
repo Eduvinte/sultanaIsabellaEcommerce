@@ -3,8 +3,20 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sandboxReference, instagramUrl } from '../shared/brand.js';
+import { sandboxReference, instagramUrl, shopName } from '../shared/brand.js';
+import { storeInfo } from '../server/store-info.js';
 import { migrateStorage, cartKey, paymentKey, sandboxKey } from '../src/storage.js';
+
+test('el nombre de fantasía aparece una sola vez y el vendedor solo se identifica al autorizarlo', () => {
+  const env = { SELLER_NAME: shopName, SELLER_RUT: 'PRUEBA', SELLER_ADDRESS: 'Calle ficticia' };
+  const draft = storeInfo(env);
+  assert.equal(draft.ready, false);
+  assert.doesNotMatch(JSON.stringify(draft), /PRUEBA|Calle ficticia/);
+  const published = storeInfo({ ...env, SELLER_PUBLIC: '1' });
+  assert.equal(published.ready, true);
+  assert.equal(published.sections[0].items[0][1], shopName + ' · RUT PRUEBA · Domicilio legal en Calle ficticia');
+  assert.notEqual(draft.version, published.version);
+});
 
 test('Celisa conserva bolsas, pagos, enlaces previos e Instagram', () => {
   function storage(values) {
