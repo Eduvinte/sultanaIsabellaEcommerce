@@ -123,6 +123,60 @@ test('un rechazo de Resend impide usar el enlace', async t => {
   assert.equal((await request('activate-admin', { ...pending, token: tokenFrom(emails[0]) })).status, 400);
 });
 
+test('solo la cuenta principal solicita el cambio y solo el destinatario pierde sus sesiones al completarlo', async t => {
+  const emails = mail(t);
+  const primary = await login(owner);
+  const target = { email: 'reset@example.test', password: randomUUID() };
+  const command = { email: target.email, password: owner.password };
+  const route = 'admin/password-resets';
+  const apply = 'reset-admin-password';
+  assert.equal((await request(route, command)).status, 401);
+  assert.equal((await request(route, owner, primary)).status, 409);
+  assert.equal((await request(route, command, primary)).status, 409);
+  assert.equal((await request('admin/invitations', command, primary)).status, 201);
+  assert.equal((await request(route, command, primary)).status, 409);
+  const activation = { ...target, token: tokenFrom(emails[0]) };
+  assert.equal((await request(apply, activation)).status, 400);
+  assert.equal((await request('activate-admin', activation)).status, 204);
+  const oldSession = await login(target);
+  assert.equal((await request(route, target, primary)).status, 401);
+  assert.equal((await request(route, command, oldSession)).status, 403);
+  const sent = await request(route, command, primary);
+  assert.equal(sent.status, 201);
+  const { expires, id } = await sent.json();
+  assert.ok(expires > Date.now() + 59 * 60000 && expires <= Date.now() + 3600000);
+  assert.equal((await request(route, command, primary)).status, 409);
+  assert.equal(emails.length, 2);
+  assert.deepEqual(emails[1].to, [target.email]);
+  const token = emails[1].text.match(/#restablecer=([a-f0-9]{64})/)[1];
+  assert.ok(emails[1].html.includes(origin + '/admin#restablecer=' + token));
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM admin_password_resets').all()).includes(token));
+  const next = { email: target.email, password: randomUUID() };
+  const payload = { ...next, token };
+  assert.equal((await request('activate-admin', payload)).status, 400);
+  for (const change of [{ email: owner.email }, { email: 'otra@example.test' }, { password: 'corta' }]) {
+    assert.equal((await request(apply, { ...payload, ...change })).status, 400);
+  }
+  assert.equal((await request('admin', undefined, oldSession)).status, 200);
+  const otherSession = await login(target);
+  const replies = await Promise.all([request(apply, payload), request(apply, payload)]);
+  assert.deepEqual(replies.map(r => r.status).sort(), [204, 400]);
+  assert.equal(db.prepare('SELECT id FROM admin_accounts WHERE email=?').get(target.email).id, id);
+  assert.equal((await request('login', target)).status, 401);
+  for (const old of [oldSession, otherSession]) assert.equal((await request('admin', undefined, old)).status, 401);
+  assert.equal((await request('admin', undefined, primary)).status, 200);
+  const current = await login(next);
+  assert.equal((await request('admin', undefined, current)).status, 200);
+  assert.equal((await request(route, command, primary)).status, 201);
+  const second = emails[2].text.match(/#restablecer=([a-f0-9]{64})/)[1];
+  db.prepare('UPDATE admin_password_resets SET expires=0 WHERE admin_id=?').run(id);
+  assert.equal((await request(apply, { ...target, token: second })).status, 400);
+  assert.equal((await request('admin', undefined, current)).status, 200);
+  assert.equal((await request(route, command, primary)).status, 201);
+  assert.equal((await request('admin/accounts/' + id + '/revoke', owner, primary)).status, 204);
+  assert.equal(db.prepare('SELECT * FROM admin_password_resets WHERE admin_id=?').get(id), undefined);
+});
+
 test('al actualizar el esquema se conserva la sesión existente de la cuenta principal', async t => {
   const path = mkdtempSync(join(tmpdir(), 'celisa-old-session-'));
   t.after(() => { process.env.DATA_DIR = dir; rmSync(path, { recursive: true, force: true }); });

@@ -112,8 +112,9 @@ function OrderTable({ rows, select }) {
   </div>;
 }
 
-function Login({ invitation, afterLogin }) {
-  const [activating, setActivating] = useState(Boolean(invitation));
+function Login({ accessLink, afterLogin }) {
+  const [activating, setActivating] = useState(Boolean(accessLink));
+  const reset = accessLink?.reset;
   const [activatedEmail, setActivatedEmail] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -128,8 +129,8 @@ function Login({ invitation, afterLogin }) {
     setBusy(true);
     try {
       if (activating) {
-        await api('/activate-admin', { method: 'POST', body: {
-          token: invitation, email: body.email, password: body.password
+        await api(reset ? '/reset-admin-password' : '/activate-admin', { method: 'POST', body: {
+          token: accessLink.token, email: body.email, password: body.password
         } });
         setActivatedEmail(body.email);
         setActivating(false);
@@ -147,28 +148,30 @@ function Login({ invitation, afterLogin }) {
     <a href="/" className="text-link login-back"><ArrowLeft size={17} /> Volver a la tienda</a>
     <section className="login-card">
       <Brand stacked />
-      <h1>{activating ? 'Activa tu cuenta' : 'Administración'}</h1>
-      {activating && <p>Escribe el correo al que llegó la invitación y elige una contraseña de al menos 12 caracteres.</p>}
-      {activatedEmail && <p className="notice" role="status">Cuenta activada. Inicia sesión con tu nueva contraseña.</p>}
+      <h1>{activating ? (reset ? 'Cambia tu contraseña' : 'Activa tu cuenta') : 'Administración'}</h1>
+      {activating && <p>Escribe el correo al que llegó el enlace y elige una contraseña de al menos 12 caracteres.</p>}
+      {activatedEmail && <p className="notice" role="status">{reset ? 'Contraseña actualizada.' : 'Cuenta activada.'} Inicia sesión con tu nueva contraseña.</p>}
       <form key={activating ? 'activate' : 'login'} onSubmit={submit}>
         <Field label="Correo electrónico"><input required type="email" name="email" autoComplete="username" defaultValue={activatedEmail} /></Field>
         <Field label={activating ? 'Nueva contraseña' : 'Contraseña'}><input required type="password" name="password"
           minLength={activating ? 12 : undefined} maxLength={512} autoComplete={activating ? 'new-password' : 'current-password'} /></Field>
         {activating && <Field label="Repite la contraseña"><input required type="password" name="repeat" minLength={12} maxLength={512} autoComplete="new-password" /></Field>}
         <ErrorText>{error}</ErrorText>
-        <button className="button" disabled={busy}>{activating ? (busy ? 'Activando…' : 'Crear contraseña') : (busy ? 'Entrando…' : 'Iniciar sesión')}</button>
+        <button className="button" disabled={busy}>{activating
+          ? (busy ? 'Guardando…' : reset ? 'Guardar nueva contraseña' : 'Crear contraseña')
+          : (busy ? 'Entrando…' : 'Iniciar sesión')}</button>
         {activating && <button type="button" className="text-link" disabled={busy} onClick={() => {
           setError('');
           setActivating(false);
-        }}>Ya tengo una cuenta</button>}
+        }}>{reset ? 'Volver al inicio de sesión' : 'Ya tengo una cuenta'}</button>}
       </form>
     </section>
   </main>;
 }
 
-export default function Admin({ invitation }) {
-  const [signedIn, setSignedIn] = useState(invitation ? false : null);
-  const [invite, setInvite] = useState(invitation);
+export default function Admin({ accessLink }) {
+  const [signedIn, setSignedIn] = useState(accessLink ? false : null);
+  const [link, setLink] = useState(accessLink);
   const [data, setData] = useState(null);
   const [active, setActive] = useState(() => {
     const query = new URLSearchParams(location.search);
@@ -202,7 +205,7 @@ export default function Admin({ invitation }) {
       }
     }
   }
-  useEffect(() => { if (!invitation) checkSession(); }, [invitation]);
+  useEffect(() => { if (!accessLink) checkSession(); }, [accessLink]);
   useEffect(() => { if (signedIn) reload(); }, [signedIn]);
   useEffect(() => {
     if (!notice) return;
@@ -230,7 +233,7 @@ export default function Admin({ invitation }) {
   if (signedIn === null) return <main className="admin-loading">
     {error ? <><ErrorText>{error}</ErrorText><button className="text-link" onClick={checkSession}>Reintentar</button></> : <p role="status">Cargando administración…</p>}
   </main>;
-  if (!signedIn) return <Login invitation={invite} afterLogin={() => { setInvite(null); setSignedIn(true); }} />;
+  if (!signedIn) return <Login accessLink={link} afterLogin={() => { setLink(null); setSignedIn(true); }} />;
 
   const edit = row => setModal({ type: 'edit', row });
   const remove = row => setModal({ type: 'delete', row });

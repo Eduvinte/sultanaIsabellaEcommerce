@@ -23,9 +23,12 @@ La cuenta principal conserva sus credenciales y sesiones. Las cuentas adicionale
 | --- | --- |
 | Revisar invitaciones y cuentas | `GET /api/admin/accounts` |
 | Enviar una invitación | `POST /api/admin/invitations` con `email` de destino y `password` de la cuenta principal |
+| Enviar un enlace de cambio de contraseña a una cuenta adicional activa | `POST /api/admin/password-resets` con `email` de destino y `password` de la cuenta principal |
 | Revocar una cuenta adicional o una invitación | `POST /api/admin/accounts/:id/revoke` con `password` de la cuenta principal. También cierra las sesiones de esa cuenta. |
 
 La invitación usa el dominio HTTPS de `PUBLIC_ORIGIN` y el remitente configurado en Resend. Vence a las 24 horas. Se consume al guardar la contraseña y solo se conserva un resumen del código hasta ese momento. Una invitación vigente o una cuenta activa impiden otro envío al mismo correo. Si vence, la cuenta principal puede enviar una nueva. Si hay un error de red, revisa el envío en Resend antes de reintentar. Mantén las credenciales y enlaces de invitación fuera de registros y del repositorio.
+
+Para una cuenta ya activada, usa el cambio de contraseña. El enlace vence en una hora y se usa una sola vez. La clave anterior y las sesiones se mantienen hasta que la persona guarda la nueva contraseña. En ese momento se cierran solo las sesiones de esa cuenta.
 
 ## Probar la tienda
 

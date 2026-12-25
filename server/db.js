@@ -88,6 +88,10 @@ db.exec(`
     CHECK ((password_hash IS NULL AND invite_digest IS NOT NULL AND invite_expires IS NOT NULL AND activated_at IS NULL)
         OR (password_hash IS NOT NULL AND invite_digest IS NULL AND invite_expires IS NULL AND activated_at IS NOT NULL))
   );
+  CREATE TABLE IF NOT EXISTS admin_password_resets (
+    admin_id INTEGER PRIMARY KEY REFERENCES admin_accounts(id) ON DELETE CASCADE,
+    token_digest TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, mail_id TEXT
+  );
   CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 `);
 
